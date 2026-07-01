@@ -1,7 +1,6 @@
 """tests/test_stock_pexels.py — stock_pexels 单元 + 集成测试."""
 import json
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from tools import stock_pexels
@@ -11,7 +10,6 @@ class TestPexelsSearch(unittest.TestCase):
     @mock.patch("urllib.request.urlopen")
     @mock.patch.object(stock_pexels, "_get_api_key")
     def test_search_success(self, mock_key, mock_urlopen):
-        mock_key.return_value = "test-key"
         mock_key.return_value = "test-key"
         mock_resp = mock.MagicMock()
         mock_resp.read.return_value = json.dumps({
