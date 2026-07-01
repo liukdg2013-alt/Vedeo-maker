@@ -1,0 +1,9 @@
+{
+  "_comment": "BGM 库 manifest 模板. 用户机跑时把真 mp3 放此目录 + 改 manifest.json",
+  "opening": ["track-cinematic-intro-01.mp3", "track-epic-start.mp3"],
+  "suspenseful": ["track-tense-violin-01.mp3"],
+  "sweet": ["track-romance-piano.mp3"],
+  "angry": ["track-action-rock.mp3"],
+  "sad": ["track-sad-cello.mp3"],
+  "action": ["track-chase-drums.mp3"]
+}

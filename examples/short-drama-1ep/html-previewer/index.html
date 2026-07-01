@@ -1,0 +1,315 @@
+<!doctype html>
+<!--
+Stage 2 沙箱内端到端 demo
+- 用 lottie-web + GSAP + 预生成 assets 模拟 60s 成片
+- 用户机跑 run-remote.sh 出真 mp4
+-->
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>Stage 2 Demo — 闪婚老公是隐藏大佬 第 1 集</title>
+    <script src="https://cdn.jsdelivr.net/npm/lottie-web@5.12.2/build/player/lottie.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #000;
+        overflow: hidden;
+      }
+      #stage {
+        width: 1080px;
+        height: 1920px;
+        margin: 0 auto;
+        background: #000;
+        position: relative;
+        overflow: hidden;
+      }
+      .scene {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .stock-fallback {
+        /* 沙箱无真实视频, 用 CSS gradient 占位 */
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: "Microsoft YaHei";
+        color: rgba(255, 255, 255, 0.4);
+        font-size: 60px;
+      }
+      .s1 {
+        background: linear-gradient(135deg, #2a1f3a 0%, #1a0e2a 100%);
+      }
+      .s2 {
+        background: linear-gradient(135deg, #4a3a5a 0%, #2a1e3a 100%);
+      }
+      .s3 {
+        background: linear-gradient(135deg, #5a4a4a 0%, #3a2a2a 100%);
+      }
+      .s4 {
+        background: linear-gradient(135deg, #1a2a4a 0%, #0a1a3a 100%);
+      }
+      .s5 {
+        background: linear-gradient(135deg, #4a1a2a 0%, #2a0a1a 100%);
+      }
+      .s6 {
+        background: linear-gradient(135deg, #0a0a0a 0%, #1a1a2a 100%);
+      }
+      .s7 {
+        background: linear-gradient(135deg, #2a2a0a 0%, #1a1a00 100%);
+      }
+
+      .vignette {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(
+          circle at center,
+          transparent 30%,
+          rgba(0, 0, 0, 0.6) 100%
+        );
+        pointer-events: none;
+      }
+
+      .text-layer {
+        position: absolute;
+        left: 0;
+        right: 0;
+        text-align: center;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      .character-name {
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        font-size: 140px;
+        color: #ffd700;
+        font-weight: 800;
+        letter-spacing: 12px;
+        text-shadow: 0 6px 25px rgba(255, 215, 0, 0.6);
+        line-height: 1.2;
+      }
+      .scene-label {
+        font-family: "Microsoft YaHei", sans-serif;
+        font-size: 56px;
+        color: #ccc;
+        font-weight: 300;
+        letter-spacing: 6px;
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+      }
+      .paywall-cta {
+        font-family: "Microsoft YaHei", sans-serif;
+        font-size: 80px;
+        color: #ff2050;
+        font-weight: 800;
+        letter-spacing: 6px;
+        text-shadow: 0 4px 20px rgba(255, 32, 80, 0.5);
+      }
+
+      /* accent bar */
+      .accent-bar {
+        position: absolute;
+        left: 80px;
+        width: 8px;
+        background: #ff2050;
+        border-radius: 4px;
+      }
+      .gold-underline {
+        width: 700px;
+        height: 4px;
+        background: #ffd700;
+        margin: 30px auto;
+        border-radius: 2px;
+      }
+
+      .progress {
+        position: absolute;
+        bottom: 40px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-family: monospace;
+        color: rgba(255, 255, 255, 0.3);
+        font-size: 30px;
+      }
+
+      @keyframes charIn {
+        0% {
+          opacity: 0;
+          transform: translateY(40px);
+        }
+        20% {
+          opacity: 1;
+          transform: translateY(0);
+        }
+        80% {
+          opacity: 1;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <div class="vignette"></div>
+
+      <!-- 拍1: 0-3s 远景宫殿 -->
+      <div class="scene s1" data-scene="ep1_b1">
+        <div class="stock-fallback">远景宫殿 · 0-3s</div>
+        <div class="text-layer" style="top: 35%">
+          <div class="character-name">婚礼之夜</div>
+          <div class="gold-underline"></div>
+          <div class="scene-label" style="margin-top: 60px">
+            她被家族当成弃子
+          </div>
+        </div>
+      </div>
+
+      <!-- 拍2: 3-12s 卧室特写 -->
+      <div class="scene s2" style="display: none" data-scene="ep1_b2">
+        <div class="stock-fallback">卧室特写 · 3-12s</div>
+        <div class="text-layer" style="top: 40%">
+          <div class="character-name">商界帝王</div>
+          <div class="gold-underline"></div>
+          <div class="scene-label" style="margin-top: 60px">
+            他隐藏身份 3 年
+          </div>
+        </div>
+      </div>
+
+      <!-- 拍3: 12-22s 全家福 -->
+      <div class="scene s3" style="display: none" data-scene="ep1_b3">
+        <div class="stock-fallback">全家福 · 12-22s</div>
+        <div class="accent-bar" style="top: 25%; height: 500px"></div>
+        <div class="text-layer" style="top: 45%">
+          <div class="character-name">全场哑口无言</div>
+          <div class="gold-underline"></div>
+        </div>
+      </div>
+
+      <!-- 拍4: 22-35s 男主西装 -->
+      <div class="scene s4" style="display: none" data-scene="ep1_b4">
+        <div class="stock-fallback">男主西装 · 22-35s</div>
+        <div class="text-layer" style="top: 40%">
+          <div class="character-name">隐藏 3 年</div>
+          <div class="scene-label" style="margin-top: 40px">只为等她出现</div>
+        </div>
+      </div>
+
+      <!-- 拍5: 35-50s 男主转身慢动作 -->
+      <div class="scene s5" style="display: none" data-scene="ep1_b5">
+        <div class="stock-fallback">慢动作转身 · 35-50s</div>
+        <div class="text-layer" style="top: 45%">
+          <div class="paywall-cta">一句话</div>
+          <div class="scene-label" style="margin-top: 40px">让全场哑口无言</div>
+        </div>
+      </div>
+
+      <!-- 拍6: 50-58s 剧名收尾 -->
+      <div class="scene s6" style="display: none" data-scene="ep1_b6">
+        <div class="text-layer" style="top: 35%">
+          <div
+            class="accent-bar"
+            style="
+              top: 25%;
+              height: 280px;
+              left: 50%;
+              transform: translateX(-50%);
+              width: 12px;
+            "
+          ></div>
+          <div class="character-name" style="margin-top: 60px">林晚晚</div>
+          <div class="gold-underline"></div>
+          <div class="scene-label" style="margin-top: 60px">
+            第 1 集 · 未完待续
+          </div>
+        </div>
+      </div>
+
+      <!-- 拍7: 58-60s 付费提示 -->
+      <div class="scene s7" style="display: none" data-scene="ep1_b7">
+        <div class="text-layer" style="top: 40%">
+          <div
+            class="paywall-cta"
+            style="animation: charIn 1.5s ease-out infinite alternate"
+          >
+            🔥 解锁第 2 集
+          </div>
+          <div class="scene-label" style="margin-top: 80px">
+            关注 → 评论区扣 1
+          </div>
+        </div>
+      </div>
+
+      <div class="progress" id="progress">0:00 / 1:00</div>
+    </div>
+
+    <script>
+      // 7 拍节奏: 拍1=3s, 拍2=9s, 拍3=10s, 拍4=13s, 拍5=15s, 拍6=8s, 拍7=2s
+      const TIMELINE = [
+        { scene: "ep1_b1", start: 0, end: 3 },
+        { scene: "ep1_b2", start: 3, end: 12 },
+        { scene: "ep1_b3", start: 12, end: 22 },
+        { scene: "ep1_b4", start: 22, end: 35 },
+        { scene: "ep1_b5", start: 35, end: 50 },
+        { scene: "ep1_b6", start: 50, end: 58 },
+        { scene: "ep1_b7", start: 58, end: 60 },
+      ];
+
+      const TOTAL = 60;
+      const scenes = document.querySelectorAll(".scene");
+      const progress = document.getElementById("progress");
+      const tl = gsap.timeline();
+
+      let prevScene = null;
+      TIMELINE.forEach((beat, i) => {
+        const el = document.querySelector(`[data-scene="${beat.scene}"]`);
+        if (!el) return;
+        // 进场
+        tl.set(el, { display: "flex", opacity: 0 }, beat.start);
+        tl.to(
+          el,
+          { opacity: 1, duration: 0.4, ease: "power2.out" },
+          beat.start,
+        );
+        tl.fromTo(
+          el.querySelectorAll(".text-layer > *"),
+          { opacity: 0, y: 30 },
+          { opacity: 1, y: 0, duration: 0.5, stagger: 0.1, ease: "power2.out" },
+          beat.start + 0.4,
+        );
+
+        // 退场 (除非是最后一拍)
+        if (beat.end < TOTAL) {
+          tl.to(
+            el,
+            { opacity: 0, duration: 0.5, ease: "power2.in" },
+            beat.end - 0.5,
+          );
+          tl.set(el, { display: "none" }, beat.end);
+        }
+      });
+
+      // 进度条
+      const startTime = performance.now();
+      function tick(now) {
+        const elapsed = (now - startTime) / 1000;
+        const min = Math.floor(elapsed / 60);
+        const sec = Math.floor(elapsed % 60);
+        progress.textContent = `${min}:${String(sec).padStart(2, "0")} / 1:00`;
+        if (elapsed < TOTAL) requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    </script>
+  </body>
+</html>

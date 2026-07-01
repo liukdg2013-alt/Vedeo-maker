@@ -1,0 +1,95 @@
+# short-ad-pipeline: 抖音 15s 硬广
+# 7 步骨架, 3 拍硬爆点 (hook / punch / cta)
+---
+name: short-ad
+version: 0.1
+runtime: hyperframes
+
+duration_target_s: 15 # 硬约束, ≤18s
+beats_target: 3 # hook + punch + cta
+
+# 模板强约束: 字数 + 时长 + hook 强度
+constraints:
+  total_chars_script: 80 # 15s 中文旁白 ≤ 80 字 (≈ 5 字/秒)
+  hook_first_3s_chars: 25 # 钩子 0-3s ≤ 25 字, 必须吸睛
+  cta_first_5s_word: ["立即", "现在", "今晚", "限时", "扫码"]
+
+stages:
+  - id: research
+    purpose: 找 3 个同类爆款节奏作为基准
+    input: 产品描述 (eg "智能水杯 AquaPulse")
+    output: research-brief.md
+    tools: [anysearch, pexels-search]
+    success_criteria:
+      - 至少 3 个 reference video URL
+      - 每个 reference 提取 1 个 hook pattern (e.g. "反差", "悬念", "数据爆炸")
+
+  - id: proposal
+    purpose: 3 拍概念卡 + 钩子文字
+    input: research-brief.md
+    output: proposal.md
+    template: |
+      # Hook (0-3s): [反差/悬念/数据 1 句话]
+      # Punch (3-11s): [产品卖点 1 演示]
+      # CTA (11-15s): [立即/现在 + 行动按钮]
+    gates:
+      - 大哥必须拍板 hook pattern
+
+  - id: script
+    purpose: 3 拍文字 + 配音稿
+    input: proposal.md
+    output: script.md
+    specs:
+      hook_first: "0-3s 25字以内, 必须疑问句或反差"
+      beat_lengths_s: [3, 8, 4]
+
+  - id: scene_plan
+    purpose: 3 scene 镜头表
+    input: script.md
+    output: scenes.yaml
+    specs:
+      scenes_count: 3
+      text_overlays:
+        - { beat: 1, type: "logo-pop" }
+        - { beat: 2, type: "feature-bullet" }
+        - { beat: 3, type: "cta-button" }
+
+  - id: assets
+    purpose: AI 生 logo / 抓 product 素材 / 配音
+    input: scenes.yaml
+    output: assets/
+    assets_required:
+      - id: product_visual
+        source: flux # 一次性 AI 生图
+        count: 1
+      - id: logo_animation
+        source: lottie # 内嵌 SVG 镂空 logo
+      - id: narration
+        source: piper-tts
+        voice: zh_CN-male # 广告男声更常见
+      - id: hot_track
+        source: pexels-free-music # 8-12s 节奏感 bgm
+
+  - id: edit
+    purpose: 3 段快切时间轴
+    input: assets/ + scenes.yaml
+    output: edit.json
+    format: { schema: schemas/edit.schema.json }
+    pacing: # 15s 内强制快切
+      transitions: hard-cut-or-fade
+      max_scene_duration_s: 8
+
+  - id: compose
+    purpose: 渲染
+    input: edit.json
+    output: final.mp4
+    engine: hyperframes-html
+    fallback_to: offline-html
+
+post_review:
+  required: true
+  checks:
+    - duration_<=18s # 抖音硬约束
+    - hook_visible_in_first_3s # frame 0 + frame 1.5s 都有产品元素
+    - audio_peak_>-3dB # 广告需要"响"一点
+    - no_long_blank_frames # 不能有 >500ms 全黑帧 (防 ppt)

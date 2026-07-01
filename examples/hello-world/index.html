@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <title>HyperFrames Hello World - Stage 1 烟雾测试</title>
+    <!-- GSAP 3.12.5, 离线 CDN fallback 到本地 -->
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #0a0a0a;
+        overflow: hidden;
+      }
+      /* 1080x1920 抖音竖屏 (9:16) */
+      #stage {
+        width: 1080px;
+        height: 1920px;
+        margin: 0 auto;
+        background: linear-gradient(135deg, #0a0f1c 0%, #1a2a44 100%);
+        position: relative;
+        overflow: hidden;
+      }
+      #scene1 {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+      }
+      /* 角色名 — 等下进 Lottie 替代 */
+      .character-name {
+        font-family: "Noto Sans SC", "Microsoft YaHei", sans-serif;
+        font-size: 140px;
+        color: #ffd700;
+        font-weight: 800;
+        letter-spacing: 12px;
+        text-shadow: 0 4px 20px rgba(255, 215, 0, 0.5);
+      }
+      .scene-label {
+        font-family: "Microsoft YaHei", sans-serif;
+        font-size: 56px;
+        color: #cccccc;
+        font-weight: 300;
+        letter-spacing: 6px;
+      }
+      .accent-bar {
+        width: 8px;
+        height: 200px;
+        background: #ff2050;
+        position: absolute;
+        left: 80px;
+        top: 50%;
+        transform: translateY(-50%);
+      }
+      .underline {
+        width: 700px;
+        height: 4px;
+        background: #ffd700;
+        margin-top: 30px;
+        border-radius: 2px;
+        transform-origin: left center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <div id="scene1">
+        <div class="accent-bar"></div>
+        <div class="character-name">林晚晚</div>
+        <div class="underline"></div>
+        <div class="scene-label" style="margin-top: 60px">
+          第 1 集 · 闪婚之夜
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // 1. 整 stage 黑色淡入 (0-0.5s)
+      gsap.fromTo(
+        "#stage",
+        { opacity: 0 },
+        { opacity: 1, duration: 0.5, ease: "power2.out" },
+      );
+
+      // 2. 红色 accent bar 从 0% 拉满高度 (0.5-1.2s)
+      gsap.fromTo(
+        ".accent-bar",
+        { scaleY: 0, transformOrigin: "center center" },
+        { scaleY: 1, duration: 0.7, delay: 0.5, ease: "power3.out" },
+      );
+
+      // 3. 角色名 4 字 stagger fade-up (1.2-2.4s, 每个字 0.4s 延迟)
+      const chars = document
+        .querySelector(".character-name")
+        .textContent.split("");
+      const parent = document.querySelector(".character-name");
+      parent.innerHTML = chars
+        .map(
+          (c) => `<span style="display:inline-block; opacity:0;">${c}</span>`,
+        )
+        .join("");
+      gsap.to(parent.children, {
+        opacity: 1,
+        y: -40,
+        duration: 0.4,
+        ease: "back.out(1.4)",
+        stagger: 0.15,
+        delay: 1.2,
+      });
+
+      // 4. 金色下划线 trim 拉伸 (2.4-3.2s)
+      gsap.fromTo(
+        ".underline",
+        { scaleX: 0 },
+        { scaleX: 1, duration: 0.8, delay: 2.4, ease: "power2.inOut" },
+      );
+
+      // 5. 副标题 fade-in (3.2-4.0s)
+      gsap.fromTo(
+        ".scene-label",
+        { opacity: 0, y: 30 },
+        { opacity: 1, y: 0, duration: 0.8, delay: 3.2, ease: "power2.out" },
+      );
+
+      // 6. 整个 stage 镜头轻微拉远 + 淡出 (4.0-5.0s)
+      gsap
+        .timeline({ delay: 4.0 })
+        .to("#stage", { scale: 1.05, duration: 0.5, ease: "power2.out" })
+        .to("#stage", { opacity: 0, duration: 0.5, ease: "power2.in" });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+.env
+.env.local
+assets/cache/
+renders/_*
+__pycache__/
+*.pyc
+.venv/

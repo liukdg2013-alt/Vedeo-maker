@@ -1,0 +1,92 @@
+# doc-montage-pipeline: 90s 蒙太奇, 无配音真素材
+# OpenMontage "documentary-montage" 思路借鉴: 我们用 free 公开 stock (Pexels/Pixabay)
+---
+name: doc-montage
+version: 0.1
+runtime: hyperframes
+
+duration_target_s: 90
+beats_target: 5
+
+# 无 narration, 纯音乐 + 真素材
+audio:
+  narration: none
+  music: required # 必须有 bgm
+  music_pacing: arc-based # 开头低, 中段升, 结尾收
+
+# 风格模板: 主题 + 调性 + 节奏
+themes:
+  - rainy-city # 雨夜城市
+  - forest-morning # 森林清晨
+  - ocean-waves # 海浪
+  - urban-sunrise # 都市日出
+  - quiet-library # 安静图书馆
+
+stages:
+  - id: research
+    purpose: 主题 + 调性 + 风格参考
+    input: 主题词 (eg "雨夜城市")
+    output: research-brief.md
+    must_define:
+      - color_palette # hex 3 色
+      - pacing_curve # arc/rise/fall
+      - reference_urls # 至少 2 个类似蒙太奇
+
+  - id: proposal
+    purpose: 5 拍节奏曲线
+    input: research-brief.md + theme
+    output: proposal.md
+    template: |
+      # 5 拍 (开场 / 上升 / 高潮 / 回落 / 收束)
+      # 每拍 18s 平均, 但高潮拍可拉长到 25s
+    gates:
+      - 大哥拍板 color_palette
+      - 大哥拍板 pacing_curve
+
+  - id: scene_plan
+    purpose: 5 拍镜头表, 全真素材
+    input: proposal.md
+    output: scenes.yaml
+    specs:
+      scenes_count: 5
+      text_overlays: [] # 蒙太奇**不加文字** (避免破画面)
+      asset_queries_per_scene: 3 # 每个 beat 准备 3 个备选 clip
+    asset_queries_must_be_specific:
+      - "rain night city street neon bokeh"
+      - "morning forest fog sun rays"
+      - "highway aerial drone mountain"
+
+  - id: assets
+    purpose: 抓 15 张备选 + 配 5 张核心 clip
+    input: scenes.yaml
+    output: assets/
+    assets_required:
+      - id: hero_clips # 5 张主力
+        source: pexels|pixabay # 必须 free license
+        duration_each: 15-20s
+      - id: alt_clips # 10 张备选 (剪辑师替换)
+        source: same as hero
+      - id: ambient_track
+        source: pexels-free-music
+
+  - id: edit
+    purpose: 时间轴 + 调色 + 节奏曲线对齐
+    input: assets/ + scenes.yaml
+    output: edit.json
+    capabilities: [cut, trim, crossfade, color-grade, kenburns, vignette]
+    timing: pacing-curve-driven # 按 proposal 里节奏曲线排
+
+  - id: compose
+    purpose: 渲染
+    input: edit.json
+    output: final.mp4
+    engine: hyperframes-html
+    color_grade: required
+
+post_review:
+  required: true
+  checks:
+    - duration_85-95s
+    - 5_clips_from_real_footage # 不允许 AI 生成图占镜头
+    - color_palette_matches_brief
+    - no_slideshow_look # 检查相邻帧像素差异

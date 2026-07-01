@@ -1,0 +1,26 @@
+{
+  "_comment": "BGM manifest - 用户机操作: 1) 下载 mp3 放此目录 2) 改 track 文件名对应到下方情绪 3) 跑 python tools/bgm_selector.py --mood opening --out bgm.json 验证",
+  "_source_priority": {
+    "cc0_free": "https://pixabay.com/music/search/genre/ambient/ (商用免费, 无须 attribution)",
+    "douyin_official": "抖音创作服务平台 https://creator.douyin.com/ 商用授权音乐 (抖音发布专属)",
+    "volcengine_audio": "火山引擎 tts/音乐 API (商用, 按量计费)"
+  },
+  "opening": ["track-cinematic-intro-01.mp3", "track-epic-start.mp3"],
+  "suspenseful": ["track-tense-violin-01.mp3"],
+  "sweet": ["track-romance-piano.mp3"],
+  "angry": ["track-action-rock.mp3"],
+  "sad": ["track-sad-cello.mp3"],
+  "action": ["track-chase-drums.mp3"],
+
+  "_track_specs": {
+    "duration_seconds": "30-90 (短剧 60s 主用 1 个 60s clip, 蒙太奇 90s 用 1 个)",
+    "format": "mp3 192kbps+ 或 wav",
+    "monoaural_ok": true,
+    "_critical_avoid_list": [
+      "含人声 (会盖旁白)",
+      "太响的鼓点 (BGM 压低时仍刺耳)",
+      "开头 1s 突然炸 (跟 hook 起冲突)",
+      "有版权未授权的 (Pixabay CC0 / 抖音音乐库 100% 安全)"
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+file renders/b01.wav
+file renders/b02.wav
+file renders/b03.wav
+file renders/b04.wav
+file renders/b05.wav
+file renders/b06.wav
+file renders/b07.wav
