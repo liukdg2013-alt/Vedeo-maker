@@ -109,3 +109,40 @@ def _hash_query(query: str) -> str:
 
 
 # === cache + download + fetch 在后续 task 加 ===
+
+
+def _pexels_download(url: str, target_path: Path) -> Path:
+    """下载 mp4 到 target_path.
+
+    Args:
+        url: Pexels video file URL
+        target_path: 本地保存路径
+
+    Returns:
+        target_path
+
+    Raises:
+        RuntimeError: HTTP 错误 / 网络错误
+    """
+    target_path = Path(target_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = resp.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(
+            f"❌ 下载失败 HTTP {e.code}: {url}. 视频可能已被删, 重新 fetch"
+        ) from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"❌ 下载网络错误: {e.reason}") from e
+    except Exception as e:
+        # 兜底: 处理 urlopen 抛出的非标准错误 (含测试用 generic Exception)
+        raise RuntimeError(f"❌ 下载失败: {e}") from e
+
+    # 原子写 (tmp → rename), 避免半成品
+    tmp_path = target_path.with_suffix(target_path.suffix + ".tmp")
+    tmp_path.write_bytes(data)
+    tmp_path.replace(target_path)
+    return target_path

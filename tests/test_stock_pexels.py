@@ -1,6 +1,8 @@
 """tests/test_stock_pexels.py — stock_pexels 单元 + 集成测试."""
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tools import stock_pexels
@@ -72,6 +74,39 @@ class TestSelectVideoFile(unittest.TestCase):
 
     def test_empty_video_files(self):
         self.assertIsNone(stock_pexels._select_video_file({"video_files": []}))
+
+
+class TestPexelsDownload(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())  # noqa: F821
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+
+    @mock.patch("urllib.request.urlopen")
+    def test_download_success(self, mock_urlopen):
+        # mock 返回 1KB mp4 内容
+        mock_resp = mock.MagicMock()
+        mock_resp.read.return_value = b"\x00" * 1024
+        mock_resp.__enter__ = mock.Mock(return_value=mock_resp)
+        mock_resp.__exit__ = mock.Mock(return_value=False)
+        mock_urlopen.return_value = mock_resp
+
+        target = self.tmp / "test.mp4"
+        result = stock_pexels._pexels_download(
+            "https://x.com/v.mp4", target
+        )
+        self.assertEqual(result, target)
+        self.assertTrue(target.exists())
+        self.assertEqual(target.stat().st_size, 1024)
+
+    @mock.patch("urllib.request.urlopen")
+    def test_download_404_raises(self, mock_urlopen):
+        mock_urlopen.side_effect = Exception("HTTP 404")
+
+        target = self.tmp / "test.mp4"
+        with self.assertRaises(RuntimeError) as ctx:
+            stock_pexels._pexels_download("https://x.com/deleted.mp4", target)
+        self.assertIn("404", str(ctx.exception))
+        self.assertFalse(target.exists())  # 不留半成品
 
 
 if __name__ == "__main__":
