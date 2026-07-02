@@ -31,47 +31,60 @@ class TestBuildPrompt(unittest.TestCase):
 
 
 class TestCallClaude(unittest.TestCase):
+    """Legacy TestCallClaude — kept as renamed-equivalent coverage of _call_gemini."""
+
     @mock.patch("tools.script_writer.urllib.request.urlopen")
-    @mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
     def test_call_claude_returns_text(self, mock_urlopen):
         mock_resp = mock.MagicMock()
         mock_resp.read.return_value = json.dumps({
-            "content": [{"type": "text", "text": "LLM RESPONSE"}]
+            "candidates": [{
+                "content": {"parts": [{"text": "LLM RESPONSE"}]}
+            }]
         }).encode("utf-8")
         mock_resp.__enter__ = mock.Mock(return_value=mock_resp)
         mock_resp.__exit__ = mock.Mock(return_value=False)
         mock_urlopen.return_value = mock_resp
 
-        result = script_writer._call_claude("PROMPT", "claude-haiku-4-5-20251001")
+        result = script_writer._call_gemini(
+            "PROMPT", model="gemini-2.0-flash-exp", api_key="test-key"
+        )
         self.assertEqual(result, "LLM RESPONSE")
-        # 验证 header 含 x-api-key (urllib.Request 把 header name capitalize 了)
-        req = mock_urlopen.call_args[0][0]
-        self.assertEqual(req.headers["X-api-key"], "test-key")
+        # Verify URL contains model + key=API_KEY
+        url = mock_urlopen.call_args[0][0].full_url
+        self.assertIn("gemini-2.0-flash-exp", url)
+        self.assertIn("key=test-key", url)
 
     @mock.patch.dict("os.environ", {}, clear=True)
     def test_call_claude_missing_api_key_raises(self):
         with self.assertRaises(RuntimeError) as ctx:
-            script_writer._call_claude("PROMPT", "claude-haiku-4-5-20251001")
-        self.assertIn("ANTHROPIC_API_KEY", str(ctx.exception))
+            script_writer._call_gemini(
+                "PROMPT", model="gemini-2.0-flash-exp", api_key=""
+            )
+        self.assertIn("API key missing", str(ctx.exception))
 
     @mock.patch("tools.script_writer.urllib.request.urlopen")
     @mock.patch.object(script_writer.time, "sleep")  # skip wait
-    @mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
     def test_call_claude_retries_on_429(self, mock_sleep, mock_urlopen):
         # 第 1 次 429, 第 2 次 200
         err = urllib.error.HTTPError(
-            "https://api.anthropic.com/v1/messages", 429, "Too Many Requests",
-            {}, b"",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent",
+            429, "Too Many Requests", {}, b"",
         )
         mock_resp = mock.MagicMock()
         mock_resp.read.return_value = json.dumps({
-            "content": [{"type": "text", "text": "OK"}]
+            "candidates": [{
+                "content": {"parts": [{"text": "OK"}]}
+            }]
         }).encode("utf-8")
         mock_resp.__enter__ = mock.Mock(return_value=mock_resp)
         mock_resp.__exit__ = mock.Mock(return_value=False)
         mock_urlopen.side_effect = [err, mock_resp]
 
-        result = script_writer._call_claude("PROMPT", "claude-haiku-4-5-20251001")
+        result = script_writer._call_gemini(
+            "PROMPT", model="gemini-2.0-flash-exp", api_key="test-key"
+        )
         self.assertEqual(result, "OK")
         self.assertEqual(mock_urlopen.call_count, 2)
 
@@ -236,9 +249,9 @@ class TestMain(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
 
-    @mock.patch.object(script_writer, "_call_claude")
+    @mock.patch.object(script_writer, "_call_gemini")
     @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
-    @mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
     def test_main_emits_3_files(self, mock_builder, mock_llm):
         mock_builder.return_value = "PROMPT"
         # mock_llm 返的 markdown 走 _parse_ai_video_episode
@@ -266,15 +279,120 @@ class TestMain(unittest.TestCase):
 
     @mock.patch.object(script_writer.time, "sleep")  # skip retry wait
     @mock.patch.object(script_writer, "build_ai_video_episode_prompt", return_value="P")
-    @mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
     def test_main_llm_retry_on_429(self, mock_builder, mock_sleep):
-        # _call_claude 内部已经测了 retry; 这里只验 main 走通
-        with mock.patch.object(script_writer, "_call_claude", return_value=TestParseAI.SAMPLE_6_SCENES):
+        # _call_gemini 内部已经测了 retry; 这里只验 main 走通
+        with mock.patch.object(script_writer, "_call_gemini", return_value=TestParseAI.SAMPLE_6_SCENES):
             rc = script_writer.main([
                 "--topic", "x", "--genre", "霸总",
                 "--out", str(self.tmp),
             ])
         self.assertEqual(rc, 0)
+
+
+class TestCallGemini(unittest.TestCase):
+    """5 new tests for _call_gemini (Gemini API port of _call_claude)."""
+
+    @mock.patch("tools.script_writer.urllib.request.urlopen")
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
+    def test_call_gemini_uses_api_key_and_url_param(self, mock_urlopen):
+        mock_resp = mock.MagicMock()
+        mock_resp.read.return_value = json.dumps({
+            "candidates": [{
+                "content": {"parts": [{"text": "GEMINI RESPONSE"}]}
+            }]
+        }).encode("utf-8")
+        mock_resp.__enter__ = mock.Mock(return_value=mock_resp)
+        mock_resp.__exit__ = mock.Mock(return_value=False)
+        mock_urlopen.return_value = mock_resp
+
+        result = script_writer._call_gemini(
+            "PROMPT", model="gemini-2.0-flash-exp", api_key="test-key"
+        )
+        self.assertEqual(result, "GEMINI RESPONSE")
+        # Verify URL contains model + key=API_KEY
+        url = mock_urlopen.call_args[0][0].full_url
+        self.assertIn("gemini-2.0-flash-exp", url)
+        self.assertIn("key=test-key", url)
+        self.assertIn("generativelanguage.googleapis.com", url)
+
+    @mock.patch("tools.script_writer.urllib.request.urlopen")
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
+    def test_call_gemini_parses_candidate_text(self, mock_urlopen):
+        mock_resp = mock.MagicMock()
+        mock_resp.read.return_value = json.dumps({
+            "candidates": [{
+                "content": {"parts": [{"text": "PARSED TEXT"}]}
+            }]
+        }).encode("utf-8")
+        mock_resp.__enter__ = mock.Mock(return_value=mock_resp)
+        mock_resp.__exit__ = mock.Mock(return_value=False)
+        mock_urlopen.return_value = mock_resp
+
+        result = script_writer._call_gemini(
+            "PROMPT", model="gemini-2.0-flash-exp", api_key="test-key"
+        )
+        self.assertEqual(result, "PARSED TEXT")
+
+    @mock.patch("tools.script_writer.urllib.request.urlopen")
+    @mock.patch.object(script_writer.time, "sleep")  # skip 5s wait
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
+    def test_call_gemini_retries_on_429(self, mock_sleep, mock_urlopen):
+        err = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent",
+            429, "Too Many Requests", {}, b"",
+        )
+        mock_resp = mock.MagicMock()
+        mock_resp.read.return_value = json.dumps({
+            "candidates": [{
+                "content": {"parts": [{"text": "RETRY OK"}]}
+            }]
+        }).encode("utf-8")
+        mock_resp.__enter__ = mock.Mock(return_value=mock_resp)
+        mock_resp.__exit__ = mock.Mock(return_value=False)
+        mock_urlopen.side_effect = [err, mock_resp]
+
+        result = script_writer._call_gemini(
+            "PROMPT", model="gemini-2.0-flash-exp", api_key="test-key"
+        )
+        self.assertEqual(result, "RETRY OK")
+        self.assertEqual(mock_urlopen.call_count, 2)
+
+    @mock.patch.dict("os.environ", {}, clear=True)
+    def test_call_gemini_raises_on_missing_api_key(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            script_writer._call_gemini(
+                "PROMPT", model="gemini-2.0-flash-exp", api_key=""
+            )
+        self.assertIn("API key missing", str(ctx.exception))
+
+
+class TestMainGemini(unittest.TestCase):
+    """test_main_uses_google_api_key_env — main() uses _call_gemini + GOOGLE_API_KEY."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+
+    @mock.patch.object(script_writer, "_call_gemini")
+    @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
+    @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-gemini-key"})
+    def test_main_uses_google_api_key_env(
+        self, mock_builder, mock_gemini,
+    ):
+        mock_builder.return_value = "PROMPT"
+        mock_gemini.return_value = TestParseAI.SAMPLE_6_SCENES
+
+        rc = script_writer.main([
+            "--topic", "霸总闪婚",
+            "--genre", "霸总",
+            "--episodes", "1",
+            "--out", str(self.tmp),
+        ])
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.tmp / "script.md").exists())
+        self.assertTrue((self.tmp / "scenes.yaml").exists())
+        self.assertTrue((self.tmp / "voices.json").exists())
 
 
 if __name__ == "__main__":

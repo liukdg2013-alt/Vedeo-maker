@@ -6,11 +6,11 @@ Why rules + LLM (not pure LLM):
 - 声纹蒸馏 (voice_distill) 是下游 Spec B 单独做
 
 Usage:
-    from script_writer import _build_prompt, _call_claude, _parse_ai_video_episode
+    from script_writer import _build_prompt, _call_gemini, _parse_ai_video_episode
     from script_writer import _emit_script_md, _emit_scenes_yaml, _emit_voices_json
 
 Pipeline:
-    题材 + 钩子 → Claude API → Markdown → 3 files
+    题材 + 钩子 → Gemini API → Markdown → 3 files
 """
 import argparse
 import json
@@ -50,7 +50,7 @@ def _build_prompt(topic: str, genre: str, episodes: int,
         clip_dur: 每段秒数 (default 10)
 
     Returns:
-        完整 prompt str (给 Claude API)
+        完整 prompt str (给 Gemini API)
     """
     return build_ai_video_episode_prompt(
         topic=topic, genre=genre,
@@ -58,12 +58,16 @@ def _build_prompt(topic: str, genre: str, episodes: int,
     )
 
 
-def _call_claude(prompt: str, model: str = "claude-haiku-4-5-20251001") -> str:
-    """调 Claude API, 返 raw text. 1 次 retry on 429/5xx.
+GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+
+def _call_gemini(prompt: str, model: str = "gemini-2.0-flash-exp", api_key: str | None = None) -> str:
+    """调 Gemini generateContent, 返 raw text. 1 次 retry on 429/5xx.
 
     Args:
         prompt: 完整 prompt
-        model: Claude 模型 ID
+        model: Gemini 模型 ID
+        api_key: 显式传入 API key (None 时从 GOOGLE_API_KEY 读)
 
     Returns:
         LLM 返的 text content
@@ -71,46 +75,36 @@ def _call_claude(prompt: str, model: str = "claude-haiku-4-5-20251001") -> str:
     Raises:
         RuntimeError: API key 缺失 / 401 / 2 次都失败
     """
-    api_key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if api_key is None:
+        api_key = os.environ.get("GOOGLE_API_KEY", "")
     if not api_key:
-        raise RuntimeError(
-            "ANTHROPIC_API_KEY 没设, 写 .env: ANTHROPIC_API_KEY=sk-ant-..."
-        )
+        raise RuntimeError("API key missing")
 
-    payload = json.dumps({
-        "model": model,
-        "max_tokens": 4096,
-        "messages": [{"role": "user", "content": prompt}],
+    url = f"{GEMINI_ENDPOINT.format(model=model)}?key={api_key}"
+    body = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"maxOutputTokens": 4096, "temperature": 0.7},
     }).encode("utf-8")
-
-    req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages",
-        data=payload,
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-    )
+    req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"})
 
     last_err = None
-    for attempt in range(2):  # 1 initial + 1 retry
+    for attempt in range(2):  # 0 + 1 retry
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = json.loads(resp.read())
-            return data["content"][0]["text"]
+                # Response shape: data["candidates"][0]["content"]["parts"][0]["text"]
+                return data["candidates"][0]["content"]["parts"][0]["text"]
         except urllib.error.HTTPError as e:
             last_err = e
             if e.code in (429, 500, 502, 503, 504) and attempt == 0:
                 time.sleep(5)
                 continue
-            raise RuntimeError(
-                f"Claude API 失败: HTTP {e.code} {e.reason}"
-            ) from e
-        except Exception as e:
-            raise RuntimeError(f"Claude API 失败: {e}") from e
-
-    raise RuntimeError(f"Claude API 2 次都失败: {last_err}")
+            # 400/401/403 → permanent
+            body_text = e.read().decode("utf-8", errors="replace")[:200]
+            raise RuntimeError(f"Gemini API HTTP {e.code}: {body_text}") from e
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"Gemini API 不可达: {e.reason}") from e
+    raise RuntimeError(f"Gemini API 2 次都失败: {last_err}")
 
 
 # AI 视频 9 字段在每段里的中文标题
@@ -308,7 +302,7 @@ def _emit_voices_json(characters: list, out_path: Path) -> None:
     )
 
 
-DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+DEFAULT_MODEL = "gemini-2.0-flash-exp"
 DEFAULT_NUM_CLIPS = 6
 DEFAULT_CLIP_DUR = 10
 
@@ -341,7 +335,7 @@ def main(argv: list | None = None) -> int:
         return 1
 
     try:
-        llm_text = _call_claude(prompt, model=args.model)
+        llm_text = _call_gemini(prompt, model=args.model)
     except RuntimeError as e:
         print(f"❌ LLM 调用失败: {e}", file=sys.stderr)
         return 1
