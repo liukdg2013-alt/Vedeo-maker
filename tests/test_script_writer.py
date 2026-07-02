@@ -1,7 +1,9 @@
 """tests/test_script_writer.py — script_writer unit tests (all mocked)."""
 import json
+import tempfile
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest import mock
 
 from tools import script_writer
@@ -174,6 +176,59 @@ class TestParseAI(unittest.TestCase):
         md_one = "[片段 1, 0-10s]\n主体: x\n场景: y\n动作: z\n风格: w\n镜头: v\n文字叠加: u\n配音: t\n音效: s\n工具适配: r\n"
         result = script_writer._parse_ai_video_episode(md_one)
         self.assertEqual(len(result["scenes"]), 1)
+
+
+class TestEmit(unittest.TestCase):
+    SAMPLE_SCENES = [
+        {"index": 1, "start": 0, "end": 10,
+         "subject": "s1", "scene": "sc1", "action": "a1",
+         "style": "st1", "shot": "sh1", "text_overlay": "t1",
+         "narration": "n1", "sfx": "sf1", "tool_hint": "th1"},
+        {"index": 2, "start": 10, "end": 60,
+         "subject": "s2", "scene": "sc2", "action": "a2",
+         "style": "st2", "shot": "sh2", "text_overlay": "t2",
+         "narration": "n2", "sfx": "sf2", "tool_hint": "th2"},
+    ]
+    SAMPLE_CHARS = [
+        {"name": "林晚晚", "gender": "female", "age": 25,
+         "look_desc": "165cm 白色婚纱", "voice_ref_wav": None},
+    ]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+
+    def test_emit_script_md_uses_pai_format(self):
+        out = self.tmp / "script.md"
+        script_writer._emit_script_md(self.SAMPLE_SCENES, out)
+        content = out.read_text(encoding="utf-8")
+        self.assertIn("## 拍1 0-10s", content)
+        self.assertIn("## 拍2 10-60s", content)
+        self.assertIn("旁白: n1", content)
+        self.assertIn("镜头: sh1", content)
+
+    def test_emit_scenes_yaml_schema(self):
+        out = self.tmp / "scenes.yaml"
+        script_writer._emit_scenes_yaml(self.SAMPLE_SCENES, episode=1, out_path=out)
+        content = out.read_text(encoding="utf-8")
+        # 必含 scenes key + 每个 scene 必含字段
+        for field in ["scenes:", "id: ep1_b1", "id: ep1_b2",
+                      "asset_type: stock_video",
+                      "asset_source: pexels",
+                      "asset_query:", "text_overlay:",
+                      "shot:", "lottie:"]:
+            self.assertIn(field, content,
+                          f"scenes.yaml 缺字段: {field}")
+
+    def test_emit_voices_json_schema(self):
+        out = self.tmp / "voices.json"
+        script_writer._emit_voices_json(self.SAMPLE_CHARS, out)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]["name"], "林晚晚")
+        self.assertEqual(data[0]["gender"], "female")
+        self.assertEqual(data[0]["age"], 25)
+        self.assertIsNone(data[0]["voice_ref_wav"])
 
 
 if __name__ == "__main__":

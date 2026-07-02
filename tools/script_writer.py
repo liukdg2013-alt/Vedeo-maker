@@ -23,6 +23,8 @@ import urllib.request
 import warnings
 from pathlib import Path
 
+import yaml
+
 # 注入 short-drama-writer skill 路径 (大哥 ~/.openclaw/workspace/skills)
 _WRITER_SKILL_PATH = Path.home() / ".openclaw" / "workspace" / "skills" / "short-drama-writer"
 if str(_WRITER_SKILL_PATH) not in sys.path:
@@ -213,3 +215,94 @@ def _parse_ai_video_episode(md_text: str) -> dict:
                       UserWarning)
 
     return {"scenes": scenes, "characters": characters}
+
+
+# scenes.yaml text_overlay 字段从 AI 输出 enum 化
+_TEXT_OVERLAY_ENUM = {
+    "character_name", "scene_label", "episode_tag",
+    "paywall_prompt", "none",
+}
+
+
+def _emit_script_md(scenes: list, out_path: Path) -> None:
+    """scenes[] → script.md (拍N X-Ys + 旁白 + 镜头 格式).
+
+    Args:
+        scenes: parse_ai_video_episode 返的 scenes
+        out_path: 写出路径
+    """
+    lines = ["# AI 生成剧本\n"]
+    for s in scenes:
+        lines.append(f"## 拍{s['index']} {s['start']}-{s['end']}s\n")
+        lines.append(f"旁白: {s.get('narration', '')}\n")
+        lines.append(f"镜头: {s.get('shot', '')}\n")
+        # 主体/场景/动作拼成视觉描述
+        visual = " | ".join(filter(None, [
+            s.get("subject", ""), s.get("scene", ""), s.get("action", "")
+        ]))
+        if visual:
+            lines.append(f"画面: {visual}\n")
+        lines.append("")  # 空行分隔
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _emit_scenes_yaml(scenes: list, episode: int, out_path: Path) -> None:
+    """scenes[] → scenes.yaml (现有 pipeline schema).
+
+    Args:
+        scenes: parse_ai_video_episode 返的 scenes
+        episode: 集数 (用于生成 ID, 如 ep1_b1)
+        out_path: 写出路径
+    """
+    yaml_scenes = []
+    for s in scenes:
+        sid = f"ep{episode}_b{s['index']}"
+        # asset_query 从 scene + subject 拼 (Pexels 风格)
+        query = " ".join(filter(None, [
+            s.get("subject", ""), s.get("scene", ""), s.get("action", "")
+        ]))[:100]
+        # text_overlay 映射到 enum, 默认 scene_label
+        overlay = s.get("text_overlay", "scene_label")
+        if overlay not in _TEXT_OVERLAY_ENUM:
+            # 启发式映射
+            if "名字" in overlay or "姓名" in overlay:
+                overlay = "character_name"
+            elif "集" in overlay or "未完" in overlay:
+                overlay = "episode_tag"
+            elif "付" in overlay or "解锁" in overlay:
+                overlay = "paywall_prompt"
+            else:
+                overlay = "scene_label"
+        yaml_scenes.append({
+            "id": sid,
+            "beat": s["index"],
+            "start": s["start"],
+            "end": s["end"],
+            "shot": s.get("shot", ""),
+            "asset_type": "stock_video",
+            "asset_source": "pexels",
+            "asset_query": query,
+            "text_overlay": overlay,
+            "lottie": None,
+        })
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        yaml.dump({"scenes": yaml_scenes}, allow_unicode=True,
+                  sort_keys=False, default_flow_style=False),
+        encoding="utf-8",
+    )
+
+
+def _emit_voices_json(characters: list, out_path: Path) -> None:
+    """characters[] → voices.json (Spec §6 schema).
+
+    Args:
+        characters: parse_ai_video_episode 返的 characters
+        out_path: 写出路径
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps(characters, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
