@@ -25,36 +25,109 @@ from pathlib import Path
 
 import yaml
 
+# 读 .env (项目根 _secrets.py 走 .env parse, 优先 os.environ)
+sys.path.insert(0, str(Path(__file__).parent))
+from _secrets import get as _get_secret  # noqa: E402
+
 # 注入 short-drama-writer skill 路径 (大哥 ~/.openclaw/workspace/skills)
 _WRITER_SKILL_PATH = Path.home() / ".openclaw" / "workspace" / "skills" / "short-drama-writer"
 if str(_WRITER_SKILL_PATH) not in sys.path:
     sys.path.insert(0, str(_WRITER_SKILL_PATH))
 
 try:
-    from writer import build_ai_video_episode_prompt  # noqa: E402
+    import writer  # noqa: E402  — 题材增强从 writer._load_genre_prompt 拿
 except ImportError as e:
     print(f"❌ short-drama-writer skill 找不到: {e}", file=sys.stderr)
     print(f"   期望路径: {_WRITER_SKILL_PATH}", file=sys.stderr)
     raise
 
 
+def _read_genre_enhancement(genre: str) -> str:
+    """从 short-drama-writer skill 的 prompts/<genre>.md 读 R4-grade 题材 prompt.
+
+    失败 / 文件不存在 → 返空串 (smoke 仍可跑, 只是题材增强较弱).
+    """
+    path = _WRITER_SKILL_PATH / "prompts" / f"{genre}.md"
+    if not path.exists():
+        return ""
+    return path.read_text(encoding="utf-8")
+
+
+_PROMPT_TEMPLATE = """你是 AI 视频短剧编剧, 正在写第 1 集的 AI 视频分镜剧本 (共 {episodes} 集).
+
+## 大纲 (供参考)
+
+{topic}
+
+## 题材: {genre}
+
+{genre_enhance}
+
+## 当前集规格
+
+- **时长**: {total_sec} 秒
+- **片段数**: {num_clips} 段 (每段 {clip_dur} 秒)
+
+## 输出格式 (Markdown)
+
+**必须输出 {num_clips} 段**, 每段:
+
+```markdown
+## 片段 N (0-{clip_dur}s)
+
+**主体**: <人物外貌+服装>
+**场景**: <地点+时间+天气+光线>
+**动作**: <具体动作>
+**风格**: <写实/电影/动漫/古风>
+**镜头**: <运动+焦距+角度>
+**文字叠加**: <字幕内容 (可选)>
+**配音**: <台词+语气 (可选)>
+**音效**: <环境音+配乐 (可选)>
+**工具适配**: <可灵/即梦/Sora>
+```
+
+最后必须输出 ## 角色表 段, 格式:
+
+```markdown
+## 角色表
+
+- **<姓名>** (<性别>, <年龄>): <身高, 发型, 发色, 服装>
+```
+
+写作要求:
+- 严格 {num_clips} 段, 不少不多
+- 角色外貌固定 (后续片段必须沿用)
+- 动作具体 (不要"战斗", 写"挥剑砍向敌人胸口")
+"""
+
+
 def _build_prompt(topic: str, genre: str, episodes: int,
                   num_clips: int = 6, clip_dur: int = 10) -> str:
-    """调 writer.build_ai_video_episode_prompt 拼 prompt.
+    """拼完整 prompt 串 (给 Gemini API).
+
+    不用 writer.build_ai_video_episode_prompt (skill 模板 prompts/ai_video_episode.md
+    里有 {{N}} 这个未提供的 placeholder 会 KeyError). 我们 inline 模板但仍
+    读 writer._read_genre_enhancement 拿 R4-grade 题材增强.
 
     Args:
         topic: 1-2 句剧情钩子
         genre: 8 题材之一
-        episodes: 生成集数
+        episodes: 总集数 (v1 固定 1)
         num_clips: 每集段数 (default 6)
         clip_dur: 每段秒数 (default 10)
 
     Returns:
-        完整 prompt str (给 Gemini API)
+        完整 prompt str
     """
-    return build_ai_video_episode_prompt(
-        topic=topic, genre=genre,
-        num_episodes=episodes, num_clips=num_clips, clip_dur=clip_dur,
+    genre_enhance = _read_genre_enhancement(genre)
+    return _PROMPT_TEMPLATE.format(
+        topic=topic,
+        genre=genre,
+        episodes=episodes,
+        num_clips=num_clips,
+        clip_dur=clip_dur,
+        total_sec=num_clips * clip_dur,
+        genre_enhance=genre_enhance or "无 (题材增强文件缺失)",
     )
 
 
@@ -76,9 +149,9 @@ def _call_gemini(prompt: str, model: str = "gemini-2.0-flash-exp", api_key: str 
         RuntimeError: API key 缺失 / 401 / 2 次都失败
     """
     if api_key is None:
-        api_key = os.environ.get("GOOGLE_API_KEY", "")
+        api_key = _get_secret("GOOGLE_API_KEY") or ""
     if not api_key:
-        raise RuntimeError("API key missing")
+        raise RuntimeError("GOOGLE_API_KEY missing (set in .env or export GOOGLE_API_KEY=...)")
 
     url = f"{GEMINI_ENDPOINT.format(model=model)}?key={api_key}"
     body = json.dumps({

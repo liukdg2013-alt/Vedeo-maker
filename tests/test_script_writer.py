@@ -10,24 +10,32 @@ from tools import script_writer
 
 
 class TestBuildPrompt(unittest.TestCase):
-    @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
-    def test_build_prompt_calls_writer_with_args(self, mock_builder):
-        mock_builder.return_value = "PROMPT_TEXT"
+    @mock.patch.object(script_writer, "_read_genre_enhancement")
+    def test_build_prompt_uses_genre_enhancement(self, mock_read):
+        mock_read.return_value = "R4_GENRE_PROMPT_CONTENT"
         result = script_writer._build_prompt(
             topic="霸总闪婚", genre="霸总",
             episodes=1, num_clips=6, clip_dur=10,
         )
-        self.assertEqual(result, "PROMPT_TEXT")
-        mock_builder.assert_called_once_with(
-            topic="霸总闪婚", genre="霸总",
-            num_episodes=1, num_clips=6, clip_dur=10,
-        )
+        # Inline template must include topic, genre enhancement, num clips info
+        self.assertIn("霸总闪婚", result)
+        self.assertIn("R4_GENRE_PROMPT_CONTENT", result)
+        self.assertIn("霸总", result)
+        self.assertIn("6 段", result)
+        self.assertIn("60 秒", result)  # 6 clips × 10s
+        # Genre file lookup uses genre name
+        mock_read.assert_called_once_with("霸总")
 
-    @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
-    def test_build_prompt_propagates_writer_error(self, mock_builder):
-        mock_builder.side_effect = ImportError("writer.py not found")
-        with self.assertRaises(ImportError):
-            script_writer._build_prompt("x", "霸总", 1)
+    @mock.patch.object(script_writer, "_read_genre_enhancement")
+    def test_build_prompt_handles_empty_genre(self, mock_read):
+        mock_read.return_value = ""  # 题材增强文件缺失
+        result = script_writer._build_prompt(
+            topic="x", genre="霸总",
+            episodes=1, num_clips=6, clip_dur=10,
+        )
+        # 题材增强缺失 → 用 fallback
+        self.assertIn("题材增强文件缺失", result)
+        self.assertIn("x", result)
 
 
 class TestCallClaude(unittest.TestCase):
@@ -55,13 +63,14 @@ class TestCallClaude(unittest.TestCase):
         self.assertIn("gemini-2.0-flash-exp", url)
         self.assertIn("key=test-key", url)
 
+    @mock.patch.object(script_writer, "_get_secret", return_value=None)
     @mock.patch.dict("os.environ", {}, clear=True)
-    def test_call_claude_missing_api_key_raises(self):
+    def test_call_claude_missing_api_key_raises(self, mock_secret):
         with self.assertRaises(RuntimeError) as ctx:
             script_writer._call_gemini(
                 "PROMPT", model="gemini-2.0-flash-exp", api_key=""
             )
-        self.assertIn("API key missing", str(ctx.exception))
+        self.assertIn("GOOGLE_API_KEY missing", str(ctx.exception))
 
     @mock.patch("tools.script_writer.urllib.request.urlopen")
     @mock.patch.object(script_writer.time, "sleep")  # skip wait
@@ -250,10 +259,10 @@ class TestMain(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
 
     @mock.patch.object(script_writer, "_call_gemini")
-    @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
+    @mock.patch.object(script_writer, "_read_genre_enhancement", return_value="")
     @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
-    def test_main_emits_3_files(self, mock_builder, mock_llm):
-        mock_builder.return_value = "PROMPT"
+    def test_main_emits_3_files(self, mock_read, mock_llm):
+        # Genre enhancement empty in test (no actual file read)
         # mock_llm 返的 markdown 走 _parse_ai_video_episode
         mock_llm.return_value = TestParseAI.SAMPLE_6_SCENES
 
@@ -268,9 +277,10 @@ class TestMain(unittest.TestCase):
         self.assertTrue((self.tmp / "scenes.yaml").exists())
         self.assertTrue((self.tmp / "voices.json").exists())
 
+    @mock.patch.object(script_writer, "_get_secret", return_value=None)
     @mock.patch.dict("os.environ", {}, clear=True)
-    def test_main_missing_api_key_exits_1(self):
-        with mock.patch.object(script_writer, "build_ai_video_episode_prompt", return_value="P"):
+    def test_main_missing_api_key_exits_1(self, mock_secret):
+        with mock.patch.object(script_writer, "_read_genre_enhancement", return_value="P"):
             rc = script_writer.main([
                 "--topic", "x", "--genre", "霸总",
                 "--out", str(self.tmp),
@@ -278,9 +288,9 @@ class TestMain(unittest.TestCase):
         self.assertEqual(rc, 1)
 
     @mock.patch.object(script_writer.time, "sleep")  # skip retry wait
-    @mock.patch.object(script_writer, "build_ai_video_episode_prompt", return_value="P")
+    @mock.patch.object(script_writer, "_read_genre_enhancement", return_value="")
     @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-key"})
-    def test_main_llm_retry_on_429(self, mock_builder, mock_sleep):
+    def test_main_llm_retry_on_429(self, mock_read, mock_sleep):
         # _call_gemini 内部已经测了 retry; 这里只验 main 走通
         with mock.patch.object(script_writer, "_call_gemini", return_value=TestParseAI.SAMPLE_6_SCENES):
             rc = script_writer.main([
@@ -358,13 +368,14 @@ class TestCallGemini(unittest.TestCase):
         self.assertEqual(result, "RETRY OK")
         self.assertEqual(mock_urlopen.call_count, 2)
 
+    @mock.patch.object(script_writer, "_get_secret", return_value=None)
     @mock.patch.dict("os.environ", {}, clear=True)
-    def test_call_gemini_raises_on_missing_api_key(self):
+    def test_call_gemini_raises_on_missing_api_key(self, mock_secret):
         with self.assertRaises(RuntimeError) as ctx:
             script_writer._call_gemini(
                 "PROMPT", model="gemini-2.0-flash-exp", api_key=""
             )
-        self.assertIn("API key missing", str(ctx.exception))
+        self.assertIn("GOOGLE_API_KEY missing", str(ctx.exception))
 
 
 class TestMainGemini(unittest.TestCase):
@@ -375,12 +386,11 @@ class TestMainGemini(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
 
     @mock.patch.object(script_writer, "_call_gemini")
-    @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
+    @mock.patch.object(script_writer, "_read_genre_enhancement", return_value="")
     @mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "test-gemini-key"})
     def test_main_uses_google_api_key_env(
-        self, mock_builder, mock_gemini,
+        self, mock_read, mock_gemini,
     ):
-        mock_builder.return_value = "PROMPT"
         mock_gemini.return_value = TestParseAI.SAMPLE_6_SCENES
 
         rc = script_writer.main([
