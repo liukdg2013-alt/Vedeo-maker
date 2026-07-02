@@ -26,7 +26,8 @@ def main():
     p.add_argument("--example", required=True, type=Path,
                    help="examples/<name>/ 目录")
     p.add_argument("--step", choices=[
-        "narration", "subtitle", "lottie-overlay", "stock", "compose", "all"
+        "narration", "subtitle", "lottie-overlay", "stock",
+        "compose", "review", "all"
     ], default="all")
     args = p.parse_args()
     return main_with_args(args)
@@ -142,6 +143,37 @@ def main_with_args(args) -> int:
                       cwd=ex.parent.parent)
         if rc != 0 and args.step == "compose":
             return rc
+
+    # === Stage: review (compose 之后跑 post_review 自检) ===
+    if args.step in ("review", "all"):
+        final_mp4 = ex / "renders" / "final.mp4"
+        if not final_mp4.exists():
+            print("⚠️ final.mp4 不存在, 跳过 review stage "
+                  "(先跑 --step compose)")
+        else:
+            # 从 scenes.yaml 算 total duration (sum end-start)
+            scenes_file = ex / "scenes.yaml"
+            duration_promised = 0.0
+            if scenes_file.exists():
+                try:
+                    import yaml
+                    data = yaml.safe_load(scenes_file.read_text(encoding="utf-8"))
+                    for s in data.get("scenes", []):
+                        duration_promised += (
+                            float(s.get("end", 0)) - float(s.get("start", 0))
+                        )
+                except Exception as e:
+                    print(f"⚠️ 读 scenes.yaml 算 duration 失败: {e}, "
+                          f"fallback 60s")
+                    duration_promised = 60.0
+            out_json = ex / "renders" / "review.json"
+            rc = run_tool("post_review",
+                          "--video", str(final_mp4),
+                          "--duration-promised", str(duration_promised),
+                          "--out", str(out_json),
+                          cwd=ex.parent.parent)
+            if rc != 0 and args.step == "review":
+                return rc
 
     print("\n✅ pipeline stage(s) 完成")
     return 0

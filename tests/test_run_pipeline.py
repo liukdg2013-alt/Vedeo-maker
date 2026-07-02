@@ -18,7 +18,8 @@ def main_parser():
     p = argparse.ArgumentParser()
     p.add_argument("--example", required=True, type=Path)
     p.add_argument("--step", choices=[
-        "narration", "subtitle", "lottie-overlay", "stock", "compose", "all"
+        "narration", "subtitle", "lottie-overlay", "stock",
+        "compose", "review", "all"
     ], default="all")
     return p
 
@@ -29,7 +30,8 @@ class TestStepChoices(unittest.TestCase):
     def test_stock_in_step_choices(self):
         # 通过 argparse 验证 stock 是合法 choice
         p = main_parser()
-        for s in ["narration", "subtitle", "lottie-overlay", "stock", "compose", "all"]:
+        for s in ["narration", "subtitle", "lottie-overlay", "stock",
+                  "compose", "review", "all"]:
             args = p.parse_args(["--example", "/tmp", "--step", s])
             self.assertEqual(args.step, s)
 
@@ -156,6 +158,68 @@ class TestStockStage(unittest.TestCase):
         first_call = list(fetch_calls[0])
         self.assertIn("--scenes", first_call)
         self.assertIn("--cache-dir", first_call)
+
+
+class TestReviewStage(unittest.TestCase):
+    """Verify review stage runs post_review.py on final.mp4 after compose."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+        self.ex = _setup_example(self.tmp)
+        (self.ex / "scenes.yaml").write_text(
+            "scenes:\n  - id: b1\n    start: 0\n    end: 5\n"
+            "  - id: b2\n    start: 5\n    end: 10\n", encoding="utf-8"
+        )
+
+    def test_review_in_step_choices(self):
+        """review 必须是合法 --step choice."""
+        p = main_parser()
+        args = p.parse_args(["--example", str(self.ex), "--step", "review"])
+        self.assertEqual(args.step, "review")
+
+    def test_review_runs_when_final_exists(self):
+        """final.mp4 存在时, review stage 调 post_review.py."""
+        # 模拟 compose 已经产出 final.mp4
+        final_mp4 = self.ex / "renders" / "final.mp4"
+        final_mp4.parent.mkdir(parents=True, exist_ok=True)
+        final_mp4.write_bytes(b"\x00" * 100)
+        args = _parse_args(["--example", str(self.ex), "--step", "review"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        calls = [c.args for c in mrun.call_args_list]
+        review_calls = [c for c in calls if c[0] == "post_review"]
+        self.assertEqual(len(review_calls), 1,
+                         "post_review 应被调用恰好一次")
+        first = list(review_calls[0])
+        self.assertIn("--video", first)
+        self.assertIn("--out", first)
+        # duration-promised 应从 scenes.yaml 算 (sum end-start = 10s)
+        self.assertIn("--duration-promised", first)
+        idx = first.index("--duration-promised")
+        self.assertEqual(float(first[idx + 1]), 10.0)
+
+    def test_review_skipped_when_final_missing(self):
+        """final.mp4 不存在时, review stage graceful skip, 不 exit 1."""
+        args = _parse_args(["--example", str(self.ex), "--step", "review"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0, "missing final.mp4 不应 crash")
+        calls = [c.args for c in mrun.call_args_list]
+        review_calls = [c for c in calls if c[0] == "post_review"]
+        self.assertEqual(len(review_calls), 0, "post_review 不应被调用")
+
+    def test_review_fail_verdict_exits_1(self):
+        """post_review exit 1 (verdict=fail) → pipeline 也 exit 1."""
+        final_mp4 = self.ex / "renders" / "final.mp4"
+        final_mp4.parent.mkdir(parents=True, exist_ok=True)
+        final_mp4.write_bytes(b"\x00" * 100)
+        args = _parse_args(["--example", str(self.ex), "--step", "review"])
+        # post_review 失败时返 1
+        with mock.patch.object(run_pipeline, "run_tool", return_value=1):
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":
