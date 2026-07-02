@@ -35,18 +35,6 @@ def crop_9_16_filter() -> str:
     return "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:force_original_aspect_ratio=increase,setsar=1"
 
 
-def trim_video_filter(duration_s: float) -> str:
-    """ffmpeg filter: trim 到指定时长.
-
-    Args:
-        duration_s: 目标时长 (秒)
-
-    Returns:
-        ffmpeg -t flag value
-    """
-    return f"-t {duration_s}"
-
-
 def probe_duration(mp4: Path) -> float:
     """ffprobe 探测时长 (秒)."""
     try:
@@ -193,10 +181,11 @@ def compose(
     v_inter = out_mp4.parent / "_v.mp4"
     cmd_concat = ["ffmpeg", "-y"]
 
+    # xfade 模式: probe 每个 clip 时长一次, 失败时退化为硬切
+    probed: list[float] = []
     if xfade_s > 0 and len(clips) > 1:
-        # xfade 模式: filter_complex 跨 clip
-        durations = [probe_duration(Path(c)) for c in clips]
-        if any(d <= 0 for d in durations):
+        probed = [probe_duration(Path(c)) for c in clips]
+        if any(d <= 0 for d in probed):
             print(f"⚠️ 部分 clip 时长探测失败, 退化为硬切", file=sys.stderr)
             xfade_s = 0
 
@@ -204,7 +193,6 @@ def compose(
         # filter_complex with xfade
         cmd_concat += sum([["-i", str(c)] for c in clips], [])
         # 用 clip_durations (per-scene 时长) 优先, 否则 probe 文件实际时长
-        probed = [probe_duration(Path(c)) for c in clips]
         eff_durations = [
             (clip_durations[i] if clip_durations[i] is not None else probed[i])
             for i in range(len(clips))
