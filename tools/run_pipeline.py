@@ -153,25 +153,30 @@ def main_with_args(args) -> int:
         else:
             # 从 scenes.yaml 算 total duration (sum end-start)
             scenes_file = ex / "scenes.yaml"
-            duration_promised = 0.0
+            duration_promised = 60.0  # default fallback
             if scenes_file.exists():
                 try:
                     import yaml
-                    data = yaml.safe_load(scenes_file.read_text(encoding="utf-8"))
-                    for s in data.get("scenes", []):
-                        duration_promised += (
-                            float(s.get("end", 0)) - float(s.get("start", 0))
-                        )
-                except Exception as e:
-                    print(f"⚠️ 读 scenes.yaml 算 duration 失败: {e}, "
-                          f"fallback 60s")
-                    duration_promised = 60.0
+                except ImportError:
+                    print("⚠️ PyYAML 没装, 用 fallback 60s, pip install pyyaml 后重试")
+                    yaml = None
+                if yaml:
+                    try:
+                        data = yaml.safe_load(scenes_file.read_text(encoding="utf-8"))
+                        total = 0.0
+                        for s in data.get("scenes", []):
+                            total += float(s.get("end", 0)) - float(s.get("start", 0))
+                        duration_promised = total
+                    except Exception as e:
+                        print(f"⚠️ 读 scenes.yaml 算 duration 失败: {e}, "
+                              f"fallback 60s")
             out_json = ex / "renders" / "review.json"
             rc = run_tool("post_review",
                           "--video", str(final_mp4),
                           "--duration-promised", str(duration_promised),
                           "--out", str(out_json),
                           cwd=ex.parent.parent)
+            # standalone-only propagation: --step review 单独跑失败要立刻冒泡 (跟 compose 模式一致)
             if rc != 0 and args.step == "review":
                 return rc
 
