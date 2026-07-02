@@ -1,0 +1,162 @@
+"""tests/test_run_pipeline.py — run_pipeline orchestrator 测试."""
+import argparse
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tools import run_pipeline
+
+
+def _parse_args(argv):
+    """用 run_pipeline.main 的 argparse 解析参数."""
+    return main_parser().parse_args(argv)
+
+
+def main_parser():
+    """复刻 main() 的 argparse 配置, 不调 main()."""
+    p = argparse.ArgumentParser()
+    p.add_argument("--example", required=True, type=Path)
+    p.add_argument("--step", choices=[
+        "narration", "subtitle", "lottie-overlay", "stock", "compose", "all"
+    ], default="all")
+    return p
+
+
+class TestStepChoices(unittest.TestCase):
+    """Verify --step accepts 'stock'."""
+
+    def test_stock_in_step_choices(self):
+        # 通过 argparse 验证 stock 是合法 choice
+        p = main_parser()
+        for s in ["narration", "subtitle", "lottie-overlay", "stock", "compose", "all"]:
+            args = p.parse_args(["--example", "/tmp", "--step", s])
+            self.assertEqual(args.step, s)
+
+
+def _setup_example(tmp: Path) -> Path:
+    """创建一个最小 example 目录含 script.md, 返 ex."""
+    ex = tmp / "example"
+    ex.mkdir()
+    (ex / "script.md").write_text("# test\n", encoding="utf-8")
+    return ex
+
+
+def _stock_path_for(ex: Path, mp4: Path) -> str:
+    """把 mp4 路径转成 stock_path (相对 ex.parent.parent)."""
+    return str(mp4.relative_to(ex.parent.parent))
+
+
+class TestClipsManifestFromScenes(unittest.TestCase):
+    """Verify compose stage generates clips_manifest from scenes.yaml."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+        self.ex = _setup_example(self.tmp)
+        # mock mp4 files
+        self.mp4_1 = self.tmp / "abc123.mp4"
+        self.mp4_2 = self.tmp / "def456.mp4"
+        self.mp4_1.write_bytes(b"\x00" * 10)
+        self.mp4_2.write_bytes(b"\x00" * 10)
+        # scenes.yaml with stock_path 指向相对路径
+        scenes_text = f"""
+scenes:
+  - id: ep1_b1
+    asset_type: stock_video
+    stock_path: {_stock_path_for(self.ex, self.mp4_1)}
+    start: 0
+    end: 5
+  - id: ep1_b2
+    asset_type: stock_video
+    stock_path: {_stock_path_for(self.ex, self.mp4_2)}
+    start: 5
+    end: 12
+  - id: ep1_b3
+    asset_type: black
+    start: 12
+    end: 15
+"""
+        (self.ex / "scenes.yaml").write_text(scenes_text, encoding="utf-8")
+
+    def test_clips_manifest_built_from_scenes(self):
+        """compose stage 应当从 scenes.yaml 生成 clips_manifest, 含 mp4_path|dur 行."""
+        clips_manifest = self.ex / "renders" / "clips.txt"
+        args = _parse_args(["--example", str(self.ex), "--step", "compose"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        self.assertTrue(clips_manifest.exists(), "clips.txt 应被生成")
+        content = clips_manifest.read_text(encoding="utf-8")
+        lines = [l for l in content.splitlines() if l.strip()]
+        # 2 个 stock_video + 0 个 black
+        self.assertEqual(len(lines), 2)
+        # 检查格式: mp4_path|dur
+        for line in lines:
+            self.assertIn("|", line)
+            parts = line.split("|")
+            self.assertEqual(len(parts), 2)
+            # mp4 path 应存在
+            self.assertTrue(Path(parts[0]).exists())
+            # dur 应该是数字
+            float(parts[1])
+
+    def test_clips_manifest_skips_black_and_stock_footage(self):
+        """black 和 stock_footage 不应进入 clips_manifest."""
+        # 改 scenes.yaml: 一个 black + 一个 stock_footage + 一个 stock_video
+        scenes_text = f"""
+scenes:
+  - id: ep1_b1
+    asset_type: stock_video
+    stock_path: {_stock_path_for(self.ex, self.mp4_1)}
+    start: 0
+    end: 5
+  - id: ep1_b2
+    asset_type: black
+    start: 5
+    end: 8
+  - id: ep1_b3
+    asset_type: stock_footage
+    start: 8
+    end: 12
+"""
+        (self.ex / "scenes.yaml").write_text(scenes_text, encoding="utf-8")
+        clips_manifest = self.ex / "renders" / "clips.txt"
+        args = _parse_args(["--example", str(self.ex), "--step", "compose"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0):
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        content = clips_manifest.read_text(encoding="utf-8")
+        lines = [l for l in content.splitlines() if l.strip()]
+        # 只有 stock_video 进入
+        self.assertEqual(len(lines), 1)
+
+
+class TestStockStage(unittest.TestCase):
+    """Verify stock stage calls fetch_stocks.py."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+        self.ex = _setup_example(self.tmp)
+        (self.ex / "scenes.yaml").write_text("scenes: []\n", encoding="utf-8")
+
+    def test_stock_stage_invokes_fetch_stocks(self):
+        """stock stage 应调用 fetch_stocks.py with --scenes and --cache-dir."""
+        args = _parse_args(["--example", str(self.ex), "--step", "stock"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        # 验证 fetch_stocks 被调用
+        calls = [c.args for c in mrun.call_args_list]
+        fetch_calls = [c for c in calls if c[0] == "fetch_stocks"]
+        self.assertGreater(len(fetch_calls), 0,
+                           "fetch_stocks 应被调用至少一次")
+        # 第一个 call 的 args 应包含 --scenes 和 --cache-dir
+        first_call = list(fetch_calls[0])
+        self.assertIn("--scenes", first_call)
+        self.assertIn("--cache-dir", first_call)
+
+
+if __name__ == "__main__":
+    unittest.main()

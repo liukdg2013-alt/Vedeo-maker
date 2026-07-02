@@ -26,10 +26,14 @@ def main():
     p.add_argument("--example", required=True, type=Path,
                    help="examples/<name>/ 目录")
     p.add_argument("--step", choices=[
-        "narration", "subtitle", "lottie-overlay", "compose", "all"
+        "narration", "subtitle", "lottie-overlay", "stock", "compose", "all"
     ], default="all")
     args = p.parse_args()
+    return main_with_args(args)
 
+
+def main_with_args(args) -> int:
+    """跑 pipeline stages (测试可注入 args)."""
     ex = args.example.resolve()
     if not (ex / "script.md").exists():
         print(f"❌ {ex}/script.md 不在", file=sys.stderr)
@@ -44,6 +48,18 @@ def main():
                       cwd=ex.parent.parent)
         if rc != 0 and args.step == "subtitle":
             return rc
+
+    # === Stage: stock (从 scenes.yaml 拉 Pexels 视频) ===
+    if args.step in ("stock", "all"):
+        scenes_file = ex / "scenes.yaml"
+        if scenes_file.exists():
+            cache_dir = ex.parent.parent / "assets" / "cache" / "pexels"
+            rc = run_tool("fetch_stocks",
+                          "--scenes", str(scenes_file),
+                          "--cache-dir", str(cache_dir),
+                          cwd=ex.parent.parent)
+            if rc != 0 and args.step == "stock":
+                return rc
 
     # === Stage: narration (批量 piper) ===
     if args.step in ("narration", "all"):
@@ -85,8 +101,34 @@ def main():
 
     # === Stage: compose ===
     if args.step in ("compose", "all"):
+        # 从 scenes.yaml 生成 clips_manifest (格式: mp4_path|scene_duration_s)
+        scenes_file = ex / "scenes.yaml"
         clips_manifest = ex / "renders" / "clips.txt"
+        if scenes_file.exists():
+            try:
+                import yaml
+            except ImportError:
+                yaml = None
+            if yaml:
+                data = yaml.safe_load(scenes_file.read_text(encoding="utf-8"))
+                lines = []
+                for s in data.get("scenes", []):
+                    if s.get("asset_type") == "stock_video":
+                        # stock_video: 用 cache 的 mp4 + 配 scene 时长
+                        mp4_path = ex.parent.parent / s.get("stock_path", "")
+                        if mp4_path.exists():
+                            dur = s.get("end", 60) - s.get("start", 0)
+                            lines.append(f"{mp4_path}|{dur}")
+                    elif s.get("asset_type") == "stock_footage":
+                        # 还没 fetch 的, 用占位 (黑底) - 不应该到这步
+                        continue
+                    # black scene 跳过 (lottie 单独处理)
+                if lines:
+                    clips_manifest.parent.mkdir(parents=True, exist_ok=True)
+                    clips_manifest.write_text("\n".join(lines), encoding="utf-8")
         if not clips_manifest.exists():
+            # fallback: 老逻辑, 占位 clip1-3.mp4
+            clips_manifest.parent.mkdir(parents=True, exist_ok=True)
             clips_manifest.write_text(
                 "\n".join(str(ex / "assets" / f"clip{i}.mp4") for i in range(1, 4))
             )
