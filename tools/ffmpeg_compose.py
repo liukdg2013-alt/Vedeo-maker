@@ -24,6 +24,29 @@ COLOR_PRESETS = {
 }
 
 
+def crop_9_16_filter() -> str:
+    """ffmpeg filter: 中心 9:16 crop → 1080×1920.
+
+    源假设 1920×1080 横屏, crop 出 607.5×1080 中心区域, scale 到 1080×1920.
+
+    Returns:
+        ffmpeg filter 字符串片段 (不含引号)
+    """
+    return "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:force_original_aspect_ratio=increase,setsar=1"
+
+
+def trim_video_filter(duration_s: float) -> str:
+    """ffmpeg filter: trim 到指定时长.
+
+    Args:
+        duration_s: 目标时长 (秒)
+
+    Returns:
+        ffmpeg -t flag value
+    """
+    return f"-t {duration_s}"
+
+
 def probe_duration(mp4: Path) -> float:
     """ffprobe 探测时长 (秒)."""
     try:
@@ -142,7 +165,19 @@ def compose(
         use_karaoke: True 时把 SRT 转 ASS word-level 字幕
     """
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    clips = [line.strip() for line in clips_manifest.read_text().splitlines() if line.strip()]
+    # clips_manifest 格式: 每行 "mp4_path" 或 "mp4_path|scene_duration_s"
+    # (后者用于 stock_video 类型裁剪时长)
+    raw_clips = [line.strip() for line in clips_manifest.read_text().splitlines() if line.strip()]
+    clips = []
+    clip_durations = []  # 对应每个 clip 的目标时长
+    for line in raw_clips:
+        if "|" in line:
+            path_str, dur_str = line.split("|", 1)
+            clips.append(path_str.strip())
+            clip_durations.append(float(dur_str.strip()))
+        else:
+            clips.append(line)
+            clip_durations.append(None)  # 不 trim
 
     if not clips:
         print("❌ clips_manifest 空", file=sys.stderr)
@@ -168,21 +203,37 @@ def compose(
     if xfade_s > 0 and len(clips) > 1:
         # filter_complex with xfade
         cmd_concat += sum([["-i", str(c)] for c in clips], [])
+        # 用 clip_durations (per-scene 时长) 优先, 否则 probe 文件实际时长
+        probed = [probe_duration(Path(c)) for c in clips]
+        eff_durations = [
+            (clip_durations[i] if clip_durations[i] is not None else probed[i])
+            for i in range(len(clips))
+        ]
         # 算 offset 序列
         offsets = []
-        durations = [probe_duration(Path(c)) for c in clips]
         cur = 0.0
         for i in range(len(clips) - 1):
-            offsets.append(cur + durations[i] - xfade_s)
-            cur += durations[i]
+            offsets.append(cur + eff_durations[i] - xfade_s)
+            cur += eff_durations[i]
 
         fc_parts = []
-        prev = "[0:v]settb=AVTB,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v0]".format(
-            w=width, h=height, fps=fps)
+        # clip 0: trim (optional) → crop → scale → pad → fps
+        trim_part0 = ""
+        if clip_durations[0] is not None:
+            trim_part0 = f"trim=duration={clip_durations[0]:.3f},setpts=PTS-STARTPTS,"
+        fc_parts.append(
+            f"[0:v]settb=AVTB,{trim_part0}{crop}scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v0]".format(
+                crop=crop_9_16_filter(), width=width, height=height, fps=fps)
+        )
         for i in range(1, len(clips)):
+            trim_part = ""
+            if clip_durations[i] is not None:
+                trim_part = f"trim=duration={clip_durations[i]:.3f},setpts=PTS-STARTPTS,"
             fc_parts.append(
-                f"[{i}:v]settb=AVTB,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v{i}]"
+                f"[{i}:v]settb=AVTB,{trim_part}{crop}scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v{i}]".format(
+                    crop=crop_9_16_filter(), width=width, height=height, fps=fps)
             )
 
         cur_label = "v0"
