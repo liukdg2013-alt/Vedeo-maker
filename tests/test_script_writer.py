@@ -231,5 +231,51 @@ class TestEmit(unittest.TestCase):
         self.assertIsNone(data[0]["voice_ref_wav"])
 
 
+class TestMain(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+
+    @mock.patch.object(script_writer, "_call_claude")
+    @mock.patch.object(script_writer, "build_ai_video_episode_prompt")
+    @mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+    def test_main_emits_3_files(self, mock_builder, mock_llm):
+        mock_builder.return_value = "PROMPT"
+        # mock_llm 返的 markdown 走 _parse_ai_video_episode
+        mock_llm.return_value = TestParseAI.SAMPLE_6_SCENES
+
+        rc = script_writer.main([
+            "--topic", "霸总闪婚",
+            "--genre", "霸总",
+            "--episodes", "1",
+            "--out", str(self.tmp),
+        ])
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.tmp / "script.md").exists())
+        self.assertTrue((self.tmp / "scenes.yaml").exists())
+        self.assertTrue((self.tmp / "voices.json").exists())
+
+    @mock.patch.dict("os.environ", {}, clear=True)
+    def test_main_missing_api_key_exits_1(self):
+        with mock.patch.object(script_writer, "build_ai_video_episode_prompt", return_value="P"):
+            rc = script_writer.main([
+                "--topic", "x", "--genre", "霸总",
+                "--out", str(self.tmp),
+            ])
+        self.assertEqual(rc, 1)
+
+    @mock.patch.object(script_writer.time, "sleep")  # skip retry wait
+    @mock.patch.object(script_writer, "build_ai_video_episode_prompt", return_value="P")
+    @mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"})
+    def test_main_llm_retry_on_429(self, mock_builder, mock_sleep):
+        # _call_claude 内部已经测了 retry; 这里只验 main 走通
+        with mock.patch.object(script_writer, "_call_claude", return_value=TestParseAI.SAMPLE_6_SCENES):
+            rc = script_writer.main([
+                "--topic", "x", "--genre", "霸总",
+                "--out", str(self.tmp),
+            ])
+        self.assertEqual(rc, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

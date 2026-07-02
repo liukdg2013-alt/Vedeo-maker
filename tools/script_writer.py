@@ -306,3 +306,69 @@ def _emit_voices_json(characters: list, out_path: Path) -> None:
         json.dumps(characters, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+
+
+DEFAULT_MODEL = "claude-haiku-4-5-20251001"
+DEFAULT_NUM_CLIPS = 6
+DEFAULT_CLIP_DUR = 10
+
+
+def main(argv: list | None = None) -> int:
+    """CLI 入口. 返 exit code (0/1)."""
+    p = argparse.ArgumentParser(
+        description="LLM-driven 短剧剧本/分镜/角色表生成器"
+    )
+    p.add_argument("--topic", required=True, help="1-2 句剧情钩子")
+    p.add_argument("--genre", required=True,
+                   choices=["霸总", "穿越", "重生", "甜宠", "玄幻",
+                            "都市", "励志", "科幻"])
+    p.add_argument("--episodes", type=int, default=1)
+    p.add_argument("--out", required=True, type=Path,
+                   help="输出目录 (自动 mkdir)")
+    p.add_argument("--num-clips", type=int, default=DEFAULT_NUM_CLIPS)
+    p.add_argument("--clip-dur", type=int, default=DEFAULT_CLIP_DUR)
+    p.add_argument("--model", default=DEFAULT_MODEL)
+    args = p.parse_args(argv)
+
+    try:
+        prompt = _build_prompt(
+            topic=args.topic, genre=args.genre,
+            episodes=args.episodes,
+            num_clips=args.num_clips, clip_dur=args.clip_dur,
+        )
+    except ImportError as e:
+        print(f"❌ prompt 构建失败: {e}", file=sys.stderr)
+        return 1
+
+    try:
+        llm_text = _call_claude(prompt, model=args.model)
+    except RuntimeError as e:
+        print(f"❌ LLM 调用失败: {e}", file=sys.stderr)
+        return 1
+
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        parsed = _parse_ai_video_episode(llm_text)
+        for warning in w:
+            print(f"⚠️ {warning.message}", file=sys.stderr)
+
+    if not parsed["scenes"]:
+        print("❌ LLM 输出解析出 0 scenes, 拒收", file=sys.stderr)
+        return 1
+
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    _emit_script_md(parsed["scenes"], out / "script.md")
+    _emit_scenes_yaml(parsed["scenes"], episode=args.episodes,
+                      out_path=out / "scenes.yaml")
+    _emit_voices_json(parsed["characters"], out / "voices.json")
+
+    print(f"\n✅ 写出 3 文件到 {out}/")
+    print(f"  - script.md ({len(parsed['scenes'])} 段)")
+    print(f"  - scenes.yaml ({len(parsed['scenes'])} scenes)")
+    print(f"  - voices.json ({len(parsed['characters'])} 角色)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
