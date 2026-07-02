@@ -64,7 +64,11 @@ def fetch_all_from_scenes(scenes_yaml: Path,
             qhash = _hash_query(query)
             scene["asset_type"] = "stock_video"
             scene["cache_hash"] = qhash
-            scene["stock_path"] = str(mp4_path.relative_to(scenes_yaml.parent.parent))
+            # stock_path 相对项目根 (run_pipeline.py 用 ex.parent.parent / stock_path)
+            try:
+                scene["stock_path"] = str(mp4_path.relative_to(Path.cwd()))
+            except ValueError:
+                scene["stock_path"] = str(mp4_path)
             print(f"  ✅ {mp4_path.name} ({mp4_path.stat().st_size:,} bytes)")
             fetched += 1
             total_bytes += mp4_path.stat().st_size

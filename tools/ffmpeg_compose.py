@@ -210,18 +210,20 @@ def compose(
         if clip_durations[0] is not None:
             trim_part0 = f"trim=duration={clip_durations[0]:.3f},setpts=PTS-STARTPTS,"
         fc_parts.append(
-            f"[0:v]settb=AVTB,{trim_part0}{crop}scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v0]".format(
-                crop=crop_9_16_filter(), width=width, height=height, fps=fps)
+            "[0:v]settb=AVTB,{trim}crop={crop},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            "pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v0]".format(
+                trim=trim_part0, crop=crop_9_16_filter(),
+                w=width, h=height, fps=fps)
         )
         for i in range(1, len(clips)):
             trim_part = ""
             if clip_durations[i] is not None:
                 trim_part = f"trim=duration={clip_durations[i]:.3f},setpts=PTS-STARTPTS,"
             fc_parts.append(
-                f"[{i}:v]settb=AVTB,{trim_part}{crop}scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v{i}]".format(
-                    crop=crop_9_16_filter(), width=width, height=height, fps=fps)
+                "[{i}:v]settb=AVTB,{trim}crop={crop},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                "pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v{i}]".format(
+                    i=i, trim=trim_part, crop=crop_9_16_filter(),
+                    w=width, h=height, fps=fps)
             )
 
         cur_label = "v0"

@@ -1,87 +1,89 @@
-# 镜头表 — 60s 短剧
----
 scenes:
-  - id: ep1_b1
-    beat: 1
-    start: 0
-    end: 3
-    shot: 远景宫殿
-    asset_type: stock_footage
-    asset_source: pexels
-    asset_query: "haunted palace door close"
-    text_overlay: character_name
-    character_name: "林晚晚"
-    label: "第 1 集 · 闪婚之夜"
-    duration_s: 2.0
-    width: 1080
-    height: 400
-    lottie: ../../assets/lottie/linwanwan.json
-
-  - id: ep1_b2
-    beat: 2
-    start: 3
-    end: 12
-    shot: 卧室特写
-    asset_type: stock_footage
-    asset_source: pexels
-    asset_query: "luxury bedroom morning"
-    text_overlay: scene_label
-
-  - id: ep1_b3
-    beat: 3
-    start: 12
-    end: 22
-    shot: 全家福
-    asset_type: stock_footage
-    asset_source: pexels
-    asset_query: "family bowing respect"
-    text_overlay: episode_tag
-    character_name: "全场哑口无言"
-    label: "关键转折"
-
-  - id: ep1_b4
-    beat: 4
-    start: 22
-    end: 35
-    shot: 男主西装
-    asset_type: stock_footage
-    asset_source: pexels
-    asset_query: "suit businessman"
-    text_overlay: character_name
-    character_name: "隐藏身份 3 年"
-
-  - id: ep1_b5
-    beat: 5
-    start: 35
-    end: 50
-    shot: 男主转身慢动作
-    asset_type: stock_footage
-    asset_source: pexels
-    asset_query: "slow motion turn around"
-    text_overlay: paywall_prompt
-    character_name: "全场哑口无言"
-    label: "..."
-
-  - id: ep1_b6
-    beat: 6
-    start: 50
-    end: 58
-    shot: 剧名收尾
-    asset_type: black
-    duration_s: 2.0
-    text_overlay: episode_tag
-    character_name: "林晚晚"
-    label: "第 1 集 · 未完待续"
-    lottie: ../../assets/lottie/linwanwan.json
-
-  - id: ep1_b7
-    beat: 7
-    start: 58
-    end: 60
-    shot: 付费提示
-    asset_type: black
-    duration_s: 2.0
-    text_overlay: paywall_prompt
-    character_name: "关注解锁第 2 集"
-    label: "💰"
-    lottie: ../../assets/lottie/paywall.json
+- id: ep1_b1
+  beat: 1
+  start: 0
+  end: 3
+  shot: 远景宫殿
+  asset_type: stock_video
+  asset_source: pexels
+  asset_query: haunted palace door close
+  text_overlay: character_name
+  character_name: 林晚晚
+  label: 第 1 集 · 闪婚之夜
+  duration_s: 2.0
+  width: 1080
+  height: 400
+  lottie: ../../assets/lottie/linwanwan.json
+  cache_hash: f3ab682545eccdc9
+  stock_path: assets/cache/pexels/f3ab682545eccdc9.mp4
+- id: ep1_b2
+  beat: 2
+  start: 3
+  end: 12
+  shot: 卧室特写
+  asset_type: stock_video
+  asset_source: pexels
+  asset_query: luxury bedroom morning
+  text_overlay: scene_label
+  cache_hash: 25eb002044972bb3
+  stock_path: assets/cache/pexels/25eb002044972bb3.mp4
+- id: ep1_b3
+  beat: 3
+  start: 12
+  end: 22
+  shot: 全家福
+  asset_type: stock_video
+  asset_source: pexels
+  asset_query: family bowing respect
+  text_overlay: episode_tag
+  character_name: 全场哑口无言
+  label: 关键转折
+  cache_hash: 0cc39e4e5162d37c
+  stock_path: assets/cache/pexels/0cc39e4e5162d37c.mp4
+- id: ep1_b4
+  beat: 4
+  start: 22
+  end: 35
+  shot: 男主西装
+  asset_type: stock_video
+  asset_source: pexels
+  asset_query: suit businessman
+  text_overlay: character_name
+  character_name: 隐藏身份 3 年
+  cache_hash: 359ed62fc232680a
+  stock_path: assets/cache/pexels/359ed62fc232680a.mp4
+- id: ep1_b5
+  beat: 5
+  start: 35
+  end: 50
+  shot: 男主转身慢动作
+  asset_type: stock_video
+  asset_source: pexels
+  asset_query: slow motion turn around
+  text_overlay: paywall_prompt
+  character_name: 全场哑口无言
+  label: '...'
+  cache_hash: 4dd9a6abde14c852
+  stock_path: assets/cache/pexels/4dd9a6abde14c852.mp4
+- id: ep1_b6
+  beat: 6
+  start: 50
+  end: 58
+  shot: 剧名收尾
+  asset_type: black
+  duration_s: 2.0
+  text_overlay: episode_tag
+  character_name: 林晚晚
+  label: 第 1 集 · 未完待续
+  lottie: ../../assets/lottie/linwanwan.json
+- id: ep1_b7
+  beat: 7
+  start: 58
+  end: 60
+  shot: 付费提示
+  asset_type: black
+  duration_s: 2.0
+  text_overlay: paywall_prompt
+  character_name: 关注解锁第 2 集
+  label: 💰
+  lottie: ../../assets/lottie/paywall.json
