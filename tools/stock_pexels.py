@@ -146,3 +146,106 @@ def _pexels_download(url: str, target_path: Path) -> Path:
     tmp_path.write_bytes(data)
     tmp_path.replace(target_path)
     return target_path
+
+
+# === L1 cache (process 内) ===
+_STOCK_CACHE: dict[str, dict] = {}  # query_hash → {"mp4": Path, "meta": dict}
+
+
+def fetch(query: str, cache_dir: Path) -> Path | None:
+    """主入口: 拿 query → 返 mp4 路径 (含 cache).
+
+    Returns:
+        mp4 路径 或 None (找不到)
+    """
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return fetch_with_synonym_fallback(query, cache_dir)
+
+
+def fetch_with_synonym_fallback(query: str,
+                                 cache_dir: Path,
+                                 per_page: int = 3) -> Path | None:
+    """3 层 retry: 原 query → simplify → extract_core.
+
+    任一命中返 mp4 路径, 全空返 None.
+    """
+    from tools.query_synonyms import _simplify, _extract_core
+
+    candidates = [query, _simplify(query), _extract_core(query)]
+    for q in candidates:
+        if not q:
+            continue
+        result = _fetch_single(q, cache_dir, per_page)
+        if result is not None:
+            return result
+    return None
+
+
+def _fetch_single(query: str, cache_dir: Path,
+                  per_page: int = 3) -> Path | None:
+    """单 query 走 cache + API + download.
+
+    L1 dict → L2 file → API → save L2 + L1
+    """
+    import datetime
+    import sys
+    qhash = _hash_query(query)
+    _now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat().replace(
+        "+00:00", "Z"
+    )
+
+    # L1 cache
+    if qhash in _STOCK_CACHE:
+        cached = _STOCK_CACHE[qhash]["mp4"]
+        if cached.exists():
+            return cached
+
+    # L2 file cache
+    l2_mp4 = cache_dir / f"{qhash}.mp4"
+    l2_meta = cache_dir / f"{qhash}.json"
+    if l2_mp4.exists() and l2_meta.exists():
+        try:
+            meta = json.loads(l2_meta.read_text(encoding="utf-8"))
+            _STOCK_CACHE[qhash] = {"mp4": l2_mp4, "meta": meta}
+            return l2_mp4
+        except (json.JSONDecodeError, OSError):
+            pass  # 损坏, 走 API
+
+    # L2 miss → API
+    try:
+        data = _pexels_search(query, per_page=per_page)
+    except RuntimeError as e:
+        if "429" in str(e):
+            print("⚠️ Pexels rate limit, 等 60s...", file=sys.stderr)
+            import time
+            time.sleep(60)
+            data = _pexels_search(query, per_page=per_page)
+        else:
+            raise
+
+    if not data or not data.get("videos"):
+        return None
+
+    # 选第一个 video 的最佳 file
+    video = data["videos"][0]
+    vf = _select_video_file(video)
+    if not vf:
+        return None
+
+    # Download to L2
+    _pexels_download(vf["link"], l2_mp4)
+    meta = {
+        "id": video["id"],
+        "duration": video.get("duration"),
+        "width": vf["width"],
+        "height": vf["height"],
+        "fps": vf.get("fps"),
+        "link": vf["link"],
+        "query": query,
+        "fetched_at": _now_iso,
+    }
+    l2_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2),
+                       encoding="utf-8")
+    _STOCK_CACHE[qhash] = {"mp4": l2_mp4, "meta": meta}
+    return l2_mp4

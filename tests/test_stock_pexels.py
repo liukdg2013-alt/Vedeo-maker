@@ -109,5 +109,71 @@ class TestPexelsDownload(unittest.TestCase):
         self.assertFalse(target.exists())  # 不留半成品
 
 
+class TestFetch(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+        stock_pexels._STOCK_CACHE.clear()  # 重置 L1
+
+    @mock.patch.object(stock_pexels, "_pexels_download")
+    @mock.patch.object(stock_pexels, "_pexels_search")
+    def test_fetch_cache_miss_downloads(self, mock_search, mock_download):
+        mock_search.return_value = {"videos": [{
+            "id": 1, "width": 1920, "height": 1080, "duration": 5,
+            "video_files": [{"id": 10, "width": 1920, "height": 1080,
+                              "file_type": "video/mp4",
+                              "link": "https://x.com/v.mp4"}],
+        }]}
+        mock_download.return_value = self.tmp / "abc.mp4"
+        mock_download.side_effect = lambda url, p: p.write_bytes(b"\x00" * 100) or p
+
+        result = stock_pexels.fetch("luxury bedroom", self.tmp)
+        self.assertIsNotNone(result)
+        self.assertTrue(result.exists())
+        self.assertEqual(mock_search.call_count, 1)
+        self.assertEqual(mock_download.call_count, 1)
+
+    @mock.patch.object(stock_pexels, "_pexels_search")
+    def test_fetch_l2_cache_hit_skips_api(self, mock_search):
+        # 预填 L2 cache
+        cache_hash = stock_pexels._hash_query("luxury bedroom")
+        cached_mp4 = self.tmp / f"{cache_hash}.mp4"
+        cached_mp4.write_bytes(b"\x00" * 100)
+        cached_json = self.tmp / f"{cache_hash}.json"
+        cached_json.write_text(json.dumps({"id": 99, "duration": 5}), encoding="utf-8")
+
+        result = stock_pexels.fetch("luxury bedroom", self.tmp)
+        self.assertEqual(result, cached_mp4)
+        self.assertEqual(mock_search.call_count, 0)  # 不调 API
+
+    @mock.patch.object(stock_pexels, "_pexels_download")
+    @mock.patch.object(stock_pexels, "_pexels_search")
+    def test_fetch_synonym_fallback(self, mock_search, mock_download):
+        # 第一次 search 空, 第二次 (simplify) 命中
+        mock_search.side_effect = [
+            {"videos": []},  # 原 query 空
+            {"videos": [{   # simplify 命中
+                "id": 2, "width": 1920, "height": 1080, "duration": 4,
+                "video_files": [{"id": 20, "width": 1920, "height": 1080,
+                                  "file_type": "video/mp4",
+                                  "link": "https://x.com/v2.mp4"}],
+            }]},
+        ]
+        mock_download.side_effect = lambda url, p: p.write_bytes(b"\x00" * 100) or p
+
+        result = stock_pexels.fetch_with_synonym_fallback(
+            "haunted palace door", self.tmp
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(mock_search.call_count, 2)
+
+    @mock.patch.object(stock_pexels, "_pexels_search")
+    def test_fetch_all_empty_returns_none(self, mock_search):
+        mock_search.return_value = {"videos": []}
+        result = stock_pexels.fetch_with_synonym_fallback("xyz nonexistent", self.tmp)
+        self.assertIsNone(result)
+        self.assertEqual(mock_search.call_count, 3)  # 3 层全空
+
+
 if __name__ == "__main__":
     unittest.main()
