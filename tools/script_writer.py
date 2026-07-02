@@ -20,6 +20,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import warnings
 from pathlib import Path
 
 # 注入 short-drama-writer skill 路径 (大哥 ~/.openclaw/workspace/skills)
@@ -108,3 +109,107 @@ def _call_claude(prompt: str, model: str = "claude-haiku-4-5-20251001") -> str:
             raise RuntimeError(f"Claude API 失败: {e}") from e
 
     raise RuntimeError(f"Claude API 2 次都失败: {last_err}")
+
+
+# AI 视频 9 字段在每段里的中文标题
+_AI_FIELDS = ["主体", "场景", "动作", "风格", "镜头",
+              "文字叠加", "配音", "音效", "工具适配"]
+
+# 时间段头正则: [片段 N, X-Ys]
+_SCENE_HEADER_RE = re.compile(r"\[片段\s*(\d+)\s*,\s*(\d+)-(\d+)s\]")
+# 角色行: - 名字 | gender | age | look_desc
+_CHAR_RE = re.compile(
+    r"-\s*(\S+)\s*\|\s*(male|female|other)\s*\|\s*(\d+)\s*\|\s*(.+)"
+)
+
+
+def _parse_ai_video_episode(md_text: str) -> dict:
+    """解析 AI 视频 9 字段 Markdown → {scenes, characters}.
+
+    Args:
+        md_text: LLM 返的 markdown (短剧 writer 格式)
+
+    Returns:
+        {"scenes": [scene_dict, ...],
+         "characters": [char_dict, ...]}
+        scene_dict: {index, start, end, subject, scene, action, style,
+                     shot, text_overlay, narration, sfx, tool_hint}
+        char_dict: {name, gender, age, look_desc, voice_ref_wav=None}
+    """
+    scenes = []
+    characters = []
+
+    lines = md_text.splitlines()
+    i = 0
+    current_scene = None
+    in_char_section = False
+
+    while i < len(lines):
+        line = lines[i].strip()
+
+        # 角色表 section 开始
+        if "## 角色表" in line or "## 角色" in line:
+            in_char_section = True
+            i += 1
+            continue
+
+        # 角色行
+        if in_char_section:
+            m = _CHAR_RE.match(line)
+            if m:
+                characters.append({
+                    "name": m.group(1),
+                    "gender": m.group(2),
+                    "age": int(m.group(3)),
+                    "look_desc": m.group(4).strip(),
+                    "voice_ref_wav": None,
+                })
+            i += 1
+            continue
+
+        # 场景 header
+        m = _SCENE_HEADER_RE.search(line)
+        if m:
+            if current_scene:
+                scenes.append(current_scene)
+            current_scene = {
+                "index": int(m.group(1)),
+                "start": int(m.group(2)),
+                "end": int(m.group(3)),
+            }
+            i += 1
+            continue
+
+        # 9 字段行
+        if current_scene is not None and "：" in line:
+            field, _, value = line.partition("：")
+            field = field.strip()
+            value = value.strip()
+            if field == "主体":
+                current_scene["subject"] = value
+            elif field == "场景":
+                current_scene["scene"] = value
+            elif field == "动作":
+                current_scene["action"] = value
+            elif field == "风格":
+                current_scene["style"] = value
+            elif field == "镜头":
+                current_scene["shot"] = value
+            elif field == "文字叠加":
+                current_scene["text_overlay"] = value
+            elif field == "配音":
+                current_scene["narration"] = value
+            elif field == "音效":
+                current_scene["sfx"] = value
+            elif field == "工具适配":
+                current_scene["tool_hint"] = value
+        i += 1
+
+    if current_scene:
+        scenes.append(current_scene)
+
+    if not characters:
+        warnings.warn("LLM 输出无 '## 角色表' section, voices.json 将为空",
+                      UserWarning)
+
+    return {"scenes": scenes, "characters": characters}

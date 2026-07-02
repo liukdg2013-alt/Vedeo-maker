@@ -74,5 +74,107 @@ class TestCallClaude(unittest.TestCase):
         self.assertEqual(mock_urlopen.call_count, 2)
 
 
+class TestParseAI(unittest.TestCase):
+    SAMPLE_6_SCENES = """
+# 《霸总闪婚》 第 1 集
+
+[片段 1, 0-10s]
+主体: 林晚晚 165cm 长黑发披肩 白色婚纱 淡妆
+场景: 豪华宫殿大门前 黄昏 金色光线
+动作: 站在门前 缓缓转身
+风格: 电影感写实
+镜头: 远景 推镜
+文字叠加: 婚礼那天, 她被家族当成弃子
+配音: "婚礼那天, 她被家族当成弃子嫁给陌生男人."
+音效: 婚礼进行曲渐弱
+工具适配: 可灵
+
+[片段 2, 10-20s]
+主体: 霍霆渊 185cm 黑色短发 深色西装
+场景: 卧室 清晨 柔和光线
+动作: 侧身躺床 闭眼
+风格: 电影感写实
+镜头: 特写 慢镜
+文字叠加: 她醒来发现身边是商界帝王
+配音: "直到第二天清晨醒来, 才发现身边睡的是商界帝王."
+音效: 安静 + 钟表滴答
+工具适配: 即梦
+
+[片段 3, 20-30s]
+主体: 全家福站位
+场景: 客厅 白天 自然光
+动作: 全家鞠躬
+风格: 电影感写实
+镜头: 中景 平视
+文字叠加: 整个家族都对她点头哈腰
+配音: "更震惊的是, 整个家族都对她点头哈腰."
+音效: 嘈杂人声
+工具适配: 可灵
+
+[片段 4, 30-40s]
+主体: 霍霆渊西装特写
+场景: 办公室 日光
+动作: 手扶公文包
+风格: 电影感写实
+镜头: 特写
+文字叠加: 他隐藏身份三年, 只为等她
+配音: "原来他隐藏身份三年, 只为等她出现."
+音效: 钢琴轻柔
+工具适配: Sora
+
+[片段 5, 40-50s]
+主体: 霍霆渊
+场景: 客厅 中央
+动作: 转身 慢动作
+风格: 电影感写实 慢镜 1.5x
+镜头: 中景 旋转
+文字叠加: 他一句话让全场哑口无言
+配音: "当所有人都在嘲笑她时, 他一句话让全场哑口无言."
+音效: 鼓点
+工具适配: 可灵
+
+[片段 6, 50-60s]
+主体: 黑底
+场景: 黑屏
+动作: 无
+风格: 极简
+镜头: 静止
+文字叠加: 第 1 集 未完待续
+配音: "第 1 集 未完待续."
+音效: 渐隐
+工具适配: 通用
+
+## 角色表
+- 林晚晚 | female | 25 | 165cm 长黑发披肩 白色婚纱 淡妆
+- 霍霆渊 | male | 32 | 185cm 黑色短发 深色西装 沉稳
+"""
+
+    def test_parse_6_scenes(self):
+        result = script_writer._parse_ai_video_episode(self.SAMPLE_6_SCENES)
+        self.assertEqual(len(result["scenes"]), 6)
+        self.assertEqual(result["scenes"][0]["start"], 0)
+        self.assertEqual(result["scenes"][0]["end"], 10)
+        self.assertEqual(result["scenes"][5]["end"], 60)
+        self.assertEqual(len(result["characters"]), 2)
+        self.assertEqual(result["characters"][0]["name"], "林晚晚")
+        self.assertEqual(result["characters"][0]["gender"], "female")
+        self.assertEqual(result["characters"][0]["age"], 25)
+        # voice_ref_wav 默认 None
+        self.assertIsNone(result["characters"][0]["voice_ref_wav"])
+
+    def test_parse_handles_missing_characters(self):
+        md_no_chars = self.SAMPLE_6_SCENES.split("## 角色表")[0]
+        with self.assertWarns(UserWarning):
+            result = script_writer._parse_ai_video_episode(md_no_chars)
+        self.assertEqual(result["characters"], [])
+        self.assertEqual(len(result["scenes"]), 6)
+
+    def test_parse_handles_wrong_scene_count(self):
+        # 1 段不报错
+        md_one = "[片段 1, 0-10s]\n主体: x\n场景: y\n动作: z\n风格: w\n镜头: v\n文字叠加: u\n配音: t\n音效: s\n工具适配: r\n"
+        result = script_writer._parse_ai_video_episode(md_one)
+        self.assertEqual(len(result["scenes"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
