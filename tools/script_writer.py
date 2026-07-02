@@ -14,6 +14,7 @@ Pipeline:
 """
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -52,9 +53,6 @@ def _build_prompt(topic: str, genre: str, episodes: int,
         topic=topic, genre=genre,
         num_episodes=episodes, num_clips=num_clips, clip_dur=clip_dur,
     )
-
-
-import os  # for environ
 
 
 def _call_claude(prompt: str, model: str = "claude-haiku-4-5-20251001") -> str:
