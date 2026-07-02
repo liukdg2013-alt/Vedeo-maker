@@ -19,7 +19,7 @@ def main_parser():
     p.add_argument("--example", required=True, type=Path)
     p.add_argument("--step", choices=[
         "narration", "subtitle", "lottie-overlay", "stock",
-        "compose", "review", "all"
+        "compose", "review", "script-writer", "all"
     ], default="all")
     return p
 
@@ -31,7 +31,7 @@ class TestStepChoices(unittest.TestCase):
         # 通过 argparse 验证 stock 是合法 choice
         p = main_parser()
         for s in ["narration", "subtitle", "lottie-overlay", "stock",
-                  "compose", "review", "all"]:
+                  "compose", "review", "script-writer", "all"]:
             args = p.parse_args(["--example", "/tmp", "--step", s])
             self.assertEqual(args.step, s)
 
@@ -220,6 +220,48 @@ class TestReviewStage(unittest.TestCase):
         with mock.patch.object(run_pipeline, "run_tool", return_value=1):
             rc = run_pipeline.main_with_args(args)
         self.assertEqual(rc, 1)
+
+
+class TestScriptWriterStage(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+        self.ex = _setup_example(self.tmp)
+        # 移除 script.md (默认 _setup_example 会建, 但 script-writer stage 要在它缺失时跑)
+        (self.ex / "script.md").unlink()
+        # topic.txt + genre.txt
+        (self.ex / "topic.txt").write_text("霸总闪婚隐藏马甲", encoding="utf-8")
+        (self.ex / "genre.txt").write_text("霸总", encoding="utf-8")
+
+    def test_script_writer_in_step_choices(self):
+        p = main_parser()
+        args = p.parse_args(["--example", str(self.ex), "--step", "script-writer"])
+        self.assertEqual(args.step, "script-writer")
+
+    def test_script_writer_stage_invokes_tool(self):
+        args = _parse_args(["--example", str(self.ex), "--step", "script-writer"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        calls = [c.args for c in mrun.call_args_list]
+        sw_calls = [c for c in calls if c[0] == "script_writer"]
+        self.assertEqual(len(sw_calls), 1)
+        first = list(sw_calls[0])
+        self.assertIn("--topic", first)
+        self.assertIn("--genre", first)
+        self.assertIn("--out", first)
+
+    def test_script_writer_stage_skipped_if_script_md_exists(self):
+        # setUp unlink 了 script.md, 重创它以测试 skip 行为
+        (self.ex / "script.md").write_text("# existing\n", encoding="utf-8")
+        args = _parse_args(["--example", str(self.ex), "--step", "script-writer"])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        calls = [c.args for c in mrun.call_args_list]
+        sw_calls = [c for c in calls if c[0] == "script_writer"]
+        self.assertEqual(len(sw_calls), 0,
+                         "script.md 已存在时, script-writer stage 应跳过")
 
 
 if __name__ == "__main__":

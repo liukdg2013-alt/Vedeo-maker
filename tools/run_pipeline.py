@@ -27,7 +27,7 @@ def main():
                    help="examples/<name>/ 目录")
     p.add_argument("--step", choices=[
         "narration", "subtitle", "lottie-overlay", "stock",
-        "compose", "review", "all"
+        "compose", "review", "script-writer", "all"
     ], default="all")
     args = p.parse_args()
     return main_with_args(args)
@@ -36,9 +36,33 @@ def main():
 def main_with_args(args) -> int:
     """跑 pipeline stages (测试可注入 args)."""
     ex = args.example.resolve()
-    if not (ex / "script.md").exists():
-        print(f"❌ {ex}/script.md 不在", file=sys.stderr)
+    if not (ex / "topic.txt").exists() and not (ex / "script.md").exists():
+        print(f"❌ {ex}/topic.txt 和 script.md 都不在 (需要至少其一)",
+              file=sys.stderr)
         return 1
+
+    # === Stage: script-writer (生成 script.md + scenes.yaml + voices.json) ===
+    if args.step in ("script-writer", "all"):
+        script_md = ex / "script.md"
+        if script_md.exists():
+            print("⏭️ script.md 已存在, 跳过 script-writer stage")
+        else:
+            topic_file = ex / "topic.txt"
+            genre_file = ex / "genre.txt"
+            if not (topic_file.exists() and genre_file.exists()):
+                print(f"❌ {ex}/topic.txt + genre.txt 必须存在 (script-writer stage)",
+                      file=sys.stderr)
+                return 1
+            topic = topic_file.read_text(encoding="utf-8").strip()
+            genre = genre_file.read_text(encoding="utf-8").strip()
+            rc = run_tool("script_writer",
+                          "--topic", topic,
+                          "--genre", genre,
+                          "--episodes", "1",
+                          "--out", str(ex),
+                          cwd=ex.parent.parent)
+            if rc != 0 and args.step == "script-writer":
+                return rc
 
     # === Stage: subtitle (从 script.md 出 srt) ===
     if args.step in ("subtitle", "all"):
