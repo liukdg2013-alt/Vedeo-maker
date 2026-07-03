@@ -46,14 +46,9 @@ def read_entry(key: str) -> dict | None:
     return entry
 
 
-def write_entry(key: str, type_: str, value: str) -> None:
-    """原子写 1 条; type_ 必须是 emb/smp."""
-    if type_ not in _VALID_TYPES:
-        raise ValueError(f"type_ 必须是 {_VALID_TYPES}, 收到 {type_!r}")
-    data = read_cache()
-    data[key] = {"type": type_, "value": value}
+def _atomic_write_json(data: dict) -> None:
+    """原子写 JSON 到 SPK_CACHE_FILE (tmp + rename + chmod 0o600)."""
     SPK_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    # atomic write: tmp + rename
     fd, tmp_path = tempfile.mkstemp(
         dir=SPK_CACHE_FILE.parent, prefix=".spk_cache_", suffix=".tmp"
     )
@@ -67,6 +62,15 @@ def write_entry(key: str, type_: str, value: str) -> None:
         raise
 
 
+def write_entry(key: str, type_: str, value: str) -> None:
+    """原子写 1 条; type_ 必须是 emb/smp."""
+    if type_ not in _VALID_TYPES:
+        raise ValueError(f"type_ 必须是 {_VALID_TYPES}, 收到 {type_!r}")
+    data = read_cache()
+    data[key] = {"type": type_, "value": value}
+    _atomic_write_json(data)
+
+
 def list_keys() -> list[str]:
     """列所有 cache key."""
     return list(read_cache().keys())
@@ -78,12 +82,7 @@ def remove_entry(key: str) -> bool:
     if key not in data:
         return False
     del data[key]
-    SPK_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SPK_CACHE_FILE.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    os.chmod(SPK_CACHE_FILE, 0o600)
+    _atomic_write_json(data)
     return True
 
 
@@ -91,7 +90,5 @@ def clear_all(confirm: bool = False) -> bool:
     """清空; confirm=False 拒执行返 False."""
     if not confirm:
         return False
-    SPK_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SPK_CACHE_FILE.write_text("{}", encoding="utf-8")
-    os.chmod(SPK_CACHE_FILE, 0o600)
+    _atomic_write_json({})
     return True
