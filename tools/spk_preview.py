@@ -20,13 +20,21 @@ import sys
 import wave
 from pathlib import Path
 
+import numpy as np
+
+# 模块级 try-import: 让 mock.patch("tools.spk_preview.ChatTTS") 可命中
+# (unittest mock 要求属性在模块上存在, 即使是 None)
+try:
+    import ChatTTS  # type: ignore
+except ImportError:
+    ChatTTS = None  # type: ignore
+
 PREVIEW_TEXT_TEMPLATE = "你好, 这是音色 {n} 的试听, 听一听这个声音你喜欢吗。"
 PREVIEW_OUT_DIR_DEFAULT = Path("/tmp/spk_preview")
 
 
 def _write_wav_24k_mono(out_path: Path, audio) -> None:
     """复用 narration_gen._write_wav_24k_mono 的逻辑."""
-    import numpy as np
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     audio_int16 = np.clip(audio * 32767, -32768, 32767).astype(np.int16)
@@ -44,15 +52,8 @@ def main():
     p.add_argument("--text", default=None, help="自定义试听句 (默认带编号短句)")
     args = p.parse_args()
 
-    try:
-        import ChatTTS
-    except ImportError:
+    if ChatTTS is None:
         sys.exit("❌ ChatTTS 未装. 装: pip install ChatTTS")
-
-    try:
-        import numpy as np
-    except ImportError:
-        sys.exit("❌ numpy 未装. 装: pip install numpy")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     chat = ChatTTS.Chat()
