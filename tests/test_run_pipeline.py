@@ -19,8 +19,13 @@ def main_parser():
     p.add_argument("--example", required=True, type=Path)
     p.add_argument("--step", choices=[
         "narration", "subtitle", "lottie-overlay", "stock",
-        "compose", "review", "script-writer", "all"
+        "compose", "review", "script-writer", "voice_distill", "all"
     ], default="all")
+    p.add_argument("--voice-action", choices=["list", "preview", "select", "apply", "all"],
+                   default="all")
+    p.add_argument("--voice-key")
+    p.add_argument("--voice-idx", type=int)
+    p.add_argument("--voice-n", type=int, default=4)
     return p
 
 
@@ -220,6 +225,51 @@ class TestReviewStage(unittest.TestCase):
         with mock.patch.object(run_pipeline, "run_tool", return_value=1):
             rc = run_pipeline.main_with_args(args)
         self.assertEqual(rc, 1)
+
+
+class TestVoiceDistillStage(unittest.TestCase):
+    """Verify voice_distill stage wires T1-T5 tools via run_tool()."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+        self.ex = _setup_example(self.tmp)
+        # 创 voices.json, 否则 voice_distill stage 会跳过
+        (self.ex / "voices.json").write_text(
+            '{"voices": [{"name": "霍霆渊", "voice_key": "霍霆渊"}]}',
+            encoding="utf-8",
+        )
+
+    def test_voice_distill_runs_all_substeps(self):
+        """voice_distill + --voice-action all 应调至少 1 个 sub-step tool."""
+        args = _parse_args([
+            "--example", str(self.ex),
+            "--step", "voice_distill",
+            "--voice-action", "all",
+            "--voice-key", "霍霆渊",
+            "--voice-idx", "2",
+            "--voice-n", "4",
+        ])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        self.assertGreaterEqual(mrun.call_count, 1,
+                               "voice_distill 至少应调一个 sub-step tool")
+
+    def test_voice_action_list_only(self):
+        """--voice-action list 应只调 spk_from_audio --list 一次."""
+        args = _parse_args([
+            "--example", str(self.ex),
+            "--step", "voice_distill",
+            "--voice-action", "list",
+        ])
+        with mock.patch.object(run_pipeline, "run_tool", return_value=0) as mrun:
+            rc = run_pipeline.main_with_args(args)
+        self.assertEqual(rc, 0)
+        mrun.assert_called_once()
+        call_args = mrun.call_args[0]
+        self.assertEqual(call_args[0], "spk_from_audio")
+        self.assertIn("--list", call_args)
 
 
 class TestScriptWriterStage(unittest.TestCase):

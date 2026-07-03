@@ -27,8 +27,13 @@ def main():
                    help="examples/<name>/ 目录")
     p.add_argument("--step", choices=[
         "narration", "subtitle", "lottie-overlay", "stock",
-        "compose", "review", "script-writer", "all"
+        "compose", "review", "script-writer", "voice_distill", "all"
     ], default="all")
+    p.add_argument("--voice-action", choices=["list", "preview", "select", "apply", "all"],
+                   default="all", help="voice_distill sub-step")
+    p.add_argument("--voice-key", help="cache key for select step")
+    p.add_argument("--voice-idx", type=int, help="preview idx for select step")
+    p.add_argument("--voice-n", type=int, default=4, help="preview 候选数")
     args = p.parse_args()
     return main_with_args(args)
 
@@ -63,6 +68,36 @@ def main_with_args(args) -> int:
                           cwd=ex.parent.parent)
             if rc != 0 and args.step == "script-writer":
                 return rc
+
+    # === Stage: voice_distill (preview → select → apply voices.json) ===
+    if args.step in ("voice_distill", "all"):
+        voices_json = ex / "voices.json"
+        if not voices_json.exists():
+            print(f"⏭️ voices.json 不存在, 跳过 voice_distill stage")
+        else:
+            action = args.voice_action
+            if action in ("list", "all"):
+                rc = run_tool("spk_from_audio", "--list", cwd=ex.parent.parent)
+            if action in ("preview", "all"):
+                preview_dir = ex / "voice_previews"
+                rc = run_tool("spk_preview", "--n", str(args.voice_n),
+                              "--out_dir", str(preview_dir), cwd=ex.parent.parent)
+                print(f"📋 试听: {preview_dir}/preview_*.wav + preview_meta.json")
+            if action in ("select", "all"):
+                if not args.voice_key:
+                    print(f"⏭️ --voice-action select 但缺 --voice-key, 跳过 select sub-step")
+                else:
+                    preview_meta = ex / "voice_previews" / "preview_meta.json"
+                    rc = run_tool("spk_select", str(preview_meta),
+                                  str(args.voice_idx or 1), "--key", args.voice_key,
+                                  cwd=ex.parent.parent)
+            if action in ("apply", "all"):
+                # 如果有 voice_key, 写临时 keymap 给 spk_apply
+                if args.voice_key:
+                    rc = run_tool("spk_apply", str(voices_json),
+                                  "--map", json.dumps({args.voice_key: args.voice_key},
+                                                      ensure_ascii=False),
+                                  cwd=ex.parent.parent)
 
     # === Stage: subtitle (从 script.md 出 srt) ===
     if args.step in ("subtitle", "all"):
