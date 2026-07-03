@@ -68,8 +68,10 @@ def srt_to_karaoke_ass(srt: Path, ass_out: Path,
         font_color: 默认白
         highlight_color: 高亮色 (BGR 序)
         font: FontName (Style line), 默认 Noto Sans CJK SC 锁跨平台渲染
-        word_level_karaoke: True 时按 word/whitespace token 切分, 每 token \k;
-            False 时逐字 \k (整句渐变, 抖音近似)
+        word_level_karaoke: True 时按 ``re.findall(r"\S+|\s+", sub)`` token 切分,
+            每个非空白 token 一个 ``\k`` 标签. 注: 对 English 是 per-word (有空格分词),
+            对 CJK 由于无空格分隔, 实际是 per-character (每个汉字一个 \k).
+            False 时逐字 ``\k`` (整句渐变, 抖音近似, 对中英都是 per-character).
     """
     text = srt.read_text(encoding="utf-8")
     # 提取 entries: idx \n start --> end \n text \n

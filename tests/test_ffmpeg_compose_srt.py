@@ -50,8 +50,11 @@ class TestSrtToKaraokeAss(unittest.TestCase):
             ass = tmp / "out.ass"
             ffmpeg_compose.srt_to_karaoke_ass(srt, ass, word_level_karaoke=True)
             txt = ass.read_text(encoding="utf-8")
-            # word-level 应包含多个 \k (per-word timing)
-            self.assertGreaterEqual(txt.count("\\k"), 5)
+            # word-level: re.findall(r"\S+|\s+", sub) tokens, only non-ws get \k.
+            # Entry 1 "Hello world test" → 3 tokens (Hello, world, test)
+            # Entry 2 "Second line" → 2 tokens (Second, line)
+            # Total \k tags = 3 + 2 = 5
+            self.assertEqual(txt.count("\\k"), 5)
 
     def test_srt_to_ass_no_word_level(self):
         import tempfile
@@ -61,8 +64,11 @@ class TestSrtToKaraokeAss(unittest.TestCase):
             ass = tmp / "out.ass"
             ffmpeg_compose.srt_to_karaoke_ass(srt, ass, word_level_karaoke=False)
             txt = ass.read_text(encoding="utf-8")
-            # 现有 char-level 渐变: 每非空白字 1 个 \k, "Hello world test" = 14 \k
-            self.assertGreaterEqual(txt.count("\\k"), 5)
+            # char-level: every non-whitespace char gets \k.
+            # Entry 1 "Hello world test" → 5+5+4 = 14 non-ws chars
+            # Entry 2 "Second line" → 6+4 = 10 non-ws chars
+            # Total \k tags = 14 + 10 = 24
+            self.assertEqual(txt.count("\\k"), 24)
 
 
 if __name__ == "__main__":
