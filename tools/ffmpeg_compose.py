@@ -23,6 +23,100 @@ COLOR_PRESETS = {
     "noir":      "eq=brightness=-0.05:saturation=0,curves=preset=darker",
 }
 
+# xfade preset YAML 路径 (Spec C §6). 解析走 _load_yaml_minimal, 不引 PyYAML.
+XPRESETS_PATH: Path = (
+    Path(__file__).resolve().parent.parent / "assets" / "xfade_presets.yaml"
+)
+
+
+def _load_yaml_minimal(path: Path) -> dict:
+    """Minimal YAML loader (stdlib-only). Handles 1-level nested mapping.
+
+    Supports:
+      - ``key: value`` pairs (string / float / bool / empty string)
+      - 1-level nesting: ``outer:\\n  inner: value``
+      - ``#`` comments (full-line + trailing)
+      - Booleans: true/false (Python bool)
+      - Empty string (``""`` quoted) preserved
+      - Floats (``0.3``, ``0.0``) preserved as float
+      - Inline scalar strings stay as str
+
+    Does NOT support: lists, deep nesting (>1), flow-style, anchors.
+    Adequate for assets/xfade_presets.yaml (4 presets + aliases).
+    """
+    lines = path.read_text(encoding="utf-8").splitlines()
+    # Pass 1: tokenize into (indent, key, raw_value_or_None).
+    tokens: list[tuple[int, str, str | None]] = []
+    for raw in lines:
+        stripped_comment = raw.split("#", 1)[0].rstrip()
+        if not stripped_comment.strip():
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        k, _, v = stripped_comment.strip().partition(":")
+        tokens.append((indent, k.strip(), v.strip() if v.strip() else None))
+    # Pass 2: assemble. Walk tokens, maintaining parent path stack.
+    # At indent 0 → root key (dict or scalar). At indent > 0 → child of stack top.
+    root: dict = {}
+    stack: list[tuple[int, dict]] = []  # (indent, dict) for each open container
+    for i, (indent, k, v) in enumerate(tokens):
+        # Pop stack until we find an ancestor with smaller indent.
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if v is None and (i + 1 < len(tokens) and tokens[i + 1][0] > indent):
+            # Container: open a new dict under current parent.
+            new: dict = {}
+            if stack:
+                stack[-1][1][k] = new
+            else:
+                root[k] = new
+            stack.append((indent, new))
+        else:
+            # Scalar (possibly empty string).
+            val = _coerce_scalar(v) if v is not None else ""
+            if stack:
+                stack[-1][1][k] = val
+            else:
+                root[k] = val
+    return root
+
+
+def _coerce_scalar(v: str):
+    """Coerce YAML scalar string → Python bool/float/str. Strips ``"..."``."""
+    if v.startswith('"') and v.endswith('"') and len(v) >= 2:
+        return v[1:-1]
+    if v == "":
+        return ""
+    if v.lower() == "true":
+        return True
+    if v.lower() == "false":
+        return False
+    try:
+        return float(v)
+    except ValueError:
+        return v
+
+
+def load_xfade_preset(name: str) -> dict:
+    """读 assets/xfade_presets.yaml 取 preset[name] 的 dict.
+
+    Args:
+        name: preset 名 (default/cinematic/smooth/none). Invalid 名 fallback
+            到 ``"default"`` preset.
+
+    Returns:
+        ``{transition, duration, per_scene_random}`` dict.
+    """
+    try:
+        data = _load_yaml_minimal(XPRESETS_PATH)
+    except FileNotFoundError:
+        return {"transition": "fadeblack", "duration": 0.3, "per_scene_random": False}
+    presets = data.get("presets", {})
+    if name in presets:
+        return dict(presets[name])
+    return dict(presets.get("default", {"transition": "fadeblack",
+                                          "duration": 0.3,
+                                          "per_scene_random": False}))
+
 
 def crop_9_16_filter() -> str:
     """ffmpeg filter: 中心 9:16 crop → 1080×1920.

@@ -1,0 +1,32 @@
+# assets/xfade_presets.yaml
+# xfade transition presets for short-video-pipeline compose stage.
+# Spec C §6: 4 presets (default/cinematic/smooth/none) + transition_aliases.
+# Each preset: transition (ffmpeg xfade name), duration (seconds, 0=hard cut),
+# per_scene_random (bool, True 时 per-scene 随机选 transition)。
+#
+# Loader: tools.ffmpeg_compose.load_xfade_preset(name) → dict
+# Fallback: invalid name → "default" preset.
+
+presets:
+  default:
+    transition: fadeblack
+    duration: 0.3
+    per_scene_random: false
+  cinematic:
+    transition: slide
+    duration: 0.5
+    per_scene_random: true
+  smooth:
+    transition: wipeleft
+    duration: 0.4
+    per_scene_random: false
+  none:
+    transition: ""
+    duration: 0.0
+    per_scene_random: false
+
+transition_aliases:
+  fade: fadeblack
+  wipe: wipeleft
+  slide: slide
+  radial: radial
