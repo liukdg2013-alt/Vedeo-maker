@@ -53,6 +53,8 @@ def srt_to_karaoke_ass(srt: Path, ass_out: Path,
                        fontsize: int = 60,
                        font_color: str = "&H00FFFFFF",  # white
                        highlight_color: str = "&H0000D7FF",  # gold (BGR)
+                       font: str = "Noto Sans CJK SC",
+                       word_level_karaoke: bool = False,
                        ) -> Path:
     r"""SRT -> ASS + 卡拉 OK k 标签 -> word-level word-by-word 字幕.
 
@@ -65,6 +67,9 @@ def srt_to_karaoke_ass(srt: Path, ass_out: Path,
         fontsize: 字号 (1080×1920 推荐 60-90)
         font_color: 默认白
         highlight_color: 高亮色 (BGR 序)
+        font: FontName (Style line), 默认 Noto Sans CJK SC 锁跨平台渲染
+        word_level_karaoke: True 时按 word/whitespace token 切分, 每 token \k;
+            False 时逐字 \k (整句渐变, 抖音近似)
     """
     text = srt.read_text(encoding="utf-8")
     # 提取 entries: idx \n start --> end \n text \n
@@ -103,20 +108,32 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Microsoft YaHei,{fontsize},{font_color},{highlight_color},&H00000000,&H80000000,-1,0,0,0,100,100,2,0,1,3,1,2,80,80,180,1
-Style: Big,Microsoft YaHei,{int(fontsize*1.3)},&H00FFFFFF,{highlight_color},&H00000000,&H80000000,-1,0,0,0,100,100,2,0,1,4,2,2,80,80,180,1
+Style: Default,{font},{fontsize},{font_color},{highlight_color},&H00000000,&H80000000,-1,0,0,0,100,100,2,0,1,3,1,2,80,80,180,1
+Style: Big,{font},{int(fontsize*1.3)},&H00FFFFFF,{highlight_color},&H00000000,&H80000000,-1,0,0,0,100,100,2,0,1,4,2,2,80,80,180,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     for idx, start_s, end_s, sub in entries:
-        # \k 让每个字"高亮"前 1/3 后回到默认色 — 接近 TikTok word-level
-        # 简化: 单字 segment, 用 {\k70} 70% 高亮
-        karaoke_text = "".join(
-            f"{{\\k{int((end_s - start_s) * 100 / max(len(sub), 1))}}}"
-            f"{ch} " if ch.strip() else ch
-            for ch in sub
-        ).strip()
+        if word_level_karaoke:
+            # word-level: split on whitespace, keep whitespace in output, each token gets \k
+            tokens = re.findall(r"\S+|\s+", sub)
+            n = max(len(tokens), 1)
+            per_token_cs = int((end_s - start_s) * 100 / n)
+            parts = []
+            for tok in tokens:
+                if tok.strip():
+                    parts.append(f"{{\\k{per_token_cs}}}{tok}")
+                else:
+                    parts.append(tok)
+            karaoke_text = "".join(parts).strip()
+        else:
+            # 整句渐变: 逐字 \k (抖音近似)
+            karaoke_text = "".join(
+                f"{{\\k{int((end_s - start_s) * 100 / max(len(sub), 1))}}}"
+                f"{ch} " if ch.strip() else ch
+                for ch in sub
+            ).strip()
         ass += (f"Dialogue: 0,{hms(start_s)},{hms(end_s)},Default,,0,0,0,,"
                 f"{karaoke_text}\n")
 
