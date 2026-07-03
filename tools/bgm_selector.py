@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BGM_DIR = Path(__file__).parent.parent / "assets" / "bgm"
-MANIFEST_PATH = DEFAULT_BGM_DIR / "manifest.json"
 BGM_DIR = DEFAULT_BGM_DIR
 
 # 6 个标准情绪 → 必须至少有 1 个 mp3
@@ -177,19 +176,32 @@ def sidechain_duck(
     ffmpeg filter chain:
         [1:a]asplit=2[sc][sc1];
         [0:a][sc]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=500[ducked];
+        [ducked]volume={linear_gain}[ducked];   # apply duck_db
         [ducked][sc1]amix=inputs=2:duration=first:dropout_transition=0[out]
 
     Returns:
         ffmpeg subprocess returncode (0 = 成功)
+
+    Raises friendly stderr message if input files are missing.
     """
     bgm = Path(bgm)
     narration = Path(narration)
     out = Path(out)
+
+    if not bgm.exists():
+        print(f"❌ BGM 不存在: {bgm}", file=sys.stderr)
+        return 1
+    if not narration.exists():
+        print(f"❌ narration 不存在: {narration}", file=sys.stderr)
+        return 1
+
     out.parent.mkdir(parents=True, exist_ok=True)
+    linear_gain = 10 ** (duck_db / 20)  # -12 dB → ~0.251
     filter_complex = (
         "[1:a]asplit=2[sc][sc1];"
         "[0:a][sc]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=500[ducked];"
-        "[ducked][sc1]amix=inputs=2:duration=first:dropout_transition=0[out]"
+        f"[ducked]volume={linear_gain:.4f}[ducked2];"
+        "[ducked2][sc1]amix=inputs=2:duration=first:dropout_transition=0[out]"
     )
     cmd = [
         "ffmpeg", "-y",
@@ -200,8 +212,7 @@ def sidechain_duck(
         "-c:a", "pcm_s16le",
         str(out),
     ]
-    # threshold/ratio 是 ffmpeg 默认参数, duck_db 主要文档化备用
-    print(f"🎵 sidechain duck: {bgm.name} ← {narration.name} (duck {duck_db}dB) → {out.name}")
+    print(f"🎵 sidechain duck: {bgm.name} ← {narration.name} (duck {duck_db}dB, gain {linear_gain:.4f}) → {out.name}")
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=120).returncode
     except FileNotFoundError:
