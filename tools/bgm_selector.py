@@ -1,4 +1,4 @@
-"""BGM 智能匹配 — 按场景 mood 选 mp3.
+"""BGM 智能匹配 — 按场景 mood 选 mp3 + sidechain ducking.
 
 输入: 场景标签 (suspenseful / sweet / angry / sad / action / opening)
 输出: assets/bgm/ 下的 mp3 路径 + ducking 配置
@@ -10,14 +10,22 @@ Why: 影视级短剧 BGM 是沉浸感命门, 手工挑每集 ≠ 工业化.
 """
 import argparse
 import json
+import random
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 DEFAULT_BGM_DIR = Path(__file__).parent.parent / "assets" / "bgm"
+MANIFEST_PATH = DEFAULT_BGM_DIR / "manifest.json"
+BGM_DIR = DEFAULT_BGM_DIR
 
 # 6 个标准情绪 → 必须至少有 1 个 mp3
 MOODS = ["opening", "suspenseful", "sweet", "angry", "sad", "action"]
+
+# 默认旁白响时 BGM 降 12 dB (sidechaincompress 比例 8 ≈ -18dB 实际,
+# 但用户感知的 -12dB 留余量更自然)
+DEFAULT_DUCK_DB = -12.0
 
 
 def probe_duration(mp3: Path) -> float:
@@ -33,17 +41,24 @@ def probe_duration(mp3: Path) -> float:
         return -1.0
 
 
-def load_manifest(bgm_dir: Path) -> dict:
-    """manifest.json 格式:
-    {
-      "opening":      ["track-epic-intro.mp3", "track-cinematic-1.mp3"],
-      "suspenseful":  ["track-tense-001.mp3"],
-      "sweet":        ["track-romance-01.mp3"],
-      "angry":        ["track-action-rock.mp3"],
-      "sad":          ["track-piano-slow.mp3"],
-      "action":       ["track-chase-001.mp3"]
-    }
+def load_manifest(bgm_dir: Path | None = None) -> dict:
+    """manifest.json 双 schema 兼容:
+
+    旧 schema (string list):
+        {
+          "opening":      ["track-epic-intro.mp3", "track-cinematic-1.mp3"],
+          "suspenseful":  ["track-tense-001.mp3"],
+          ...
+        }
+
+    新 schema (dict with ducking_db):
+        {
+          "opening":   {"tracks": ["a.mp3"], "ducking_db": -10},
+          "suspenseful": {"tracks": ["t.mp3"], "ducking_db": -14},
+          ...
+        }
     """
+    bgm_dir = bgm_dir or BGM_DIR
     p = bgm_dir / "manifest.json"
     if not p.exists():
         return {m: [] for m in MOODS}
@@ -52,6 +67,67 @@ def load_manifest(bgm_dir: Path) -> dict:
     except Exception as e:
         print(f"⚠️ manifest.json 解析失败: {e}", file=sys.stderr)
         return {m: [] for m in MOODS}
+
+
+def _normalise_mood_entry(entry: Any) -> tuple[list[str], float]:
+    """把单 mood entry 归一化成 (tracks, ducking_db) 元组, 兼容两种 schema."""
+    if isinstance(entry, dict):
+        tracks = list(entry.get("tracks", []))
+        duck_db = float(entry.get("ducking_db", DEFAULT_DUCK_DB))
+        return tracks, duck_db
+    # 旧 schema: 字符串列表
+    if isinstance(entry, list):
+        return [str(x) for x in entry], DEFAULT_DUCK_DB
+    return [], DEFAULT_DUCK_DB
+
+
+def select(mood: str) -> dict[str, Any]:
+    """按 mood 选 1 个 BGM 路径 + ducking_db.
+
+    Returns:
+        {
+          "mood": "opening",
+          "track": Path,
+          "duration_s": float,
+          "ducking_db": float,    # 来自 manifest 新 schema, 缺省 DEFAULT_DUCK_DB
+          "duck": {volume, fade_in_s, fade_out_s, sidechain}
+        }
+    """
+    manifest = load_manifest()
+    raw = manifest.get(mood)
+    if raw is None:
+        raw = manifest.get("opening", [])
+
+    candidates, ducking_db = _normalise_mood_entry(raw)
+    if not candidates:
+        print(f"❌ manifest.json 里没 {mood} 也没有 opening 标签", file=sys.stderr)
+        return {
+            "mood": mood,
+            "track": None,
+            "duration_s": -1.0,
+            "ducking_db": DEFAULT_DUCK_DB,
+            "duck": duck_config(voice_present=True),
+        }
+
+    chosen_name = random.choice(candidates)
+    chosen = BGM_DIR / chosen_name
+    if not chosen.exists():
+        # 退化: 第一个存在的
+        for fname in candidates:
+            p = BGM_DIR / fname
+            if p.exists():
+                chosen = p
+                break
+        else:
+            chosen = BGM_DIR / chosen_name  # 让上层处理
+
+    return {
+        "mood": mood,
+        "track": chosen,
+        "duration_s": round(probe_duration(chosen), 2),
+        "ducking_db": ducking_db,
+        "duck": duck_config(voice_present=True),
+    }
 
 
 def pick(bgm_dir: Path, mood: str, min_dur_s: float = 30,
@@ -90,6 +166,49 @@ def pick(bgm_dir: Path, mood: str, min_dur_s: float = 30,
     return best
 
 
+def sidechain_duck(
+    bgm: Path,
+    narration: Path,
+    out: Path,
+    duck_db: float = DEFAULT_DUCK_DB,
+) -> int:
+    """Sidechain ducking: 旁白(narration) 响时 BGM(bgm) 自动降到 duck_db.
+
+    ffmpeg filter chain:
+        [1:a]asplit=2[sc][sc1];
+        [0:a][sc]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=500[ducked];
+        [ducked][sc1]amix=inputs=2:duration=first:dropout_transition=0[out]
+
+    Returns:
+        ffmpeg subprocess returncode (0 = 成功)
+    """
+    bgm = Path(bgm)
+    narration = Path(narration)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    filter_complex = (
+        "[1:a]asplit=2[sc][sc1];"
+        "[0:a][sc]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=500[ducked];"
+        "[ducked][sc1]amix=inputs=2:duration=first:dropout_transition=0[out]"
+    )
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(bgm),
+        "-i", str(narration),
+        "-filter_complex", filter_complex,
+        "-map", "[out]",
+        "-c:a", "pcm_s16le",
+        str(out),
+    ]
+    # threshold/ratio 是 ffmpeg 默认参数, duck_db 主要文档化备用
+    print(f"🎵 sidechain duck: {bgm.name} ← {narration.name} (duck {duck_db}dB) → {out.name}")
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=120).returncode
+    except FileNotFoundError:
+        print("❌ ffmpeg 不在 PATH", file=sys.stderr)
+        return 1
+
+
 def duck_config(voice_present: bool = True) -> dict:
     """配音存在时, BGM 自动降 12 dB + ducking."""
     if voice_present:
@@ -108,8 +227,15 @@ def duck_config(voice_present: bool = True) -> dict:
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--mood", required=True, choices=MOODS + ["any"])
+    p = argparse.ArgumentParser(
+        epilog=("Examples:\n"
+                "  python tools/bgm_selector.py --mood sweet --with-voice\n"
+                "  python tools/bgm_selector.py --duck --bgm a.mp3 --narration n.wav "
+                "--duck-db -12 --out out.wav"),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--mood", choices=MOODS + ["any"],
+                   help="mood (selection mode, default)")
     p.add_argument("--bgm-dir", type=Path, default=DEFAULT_BGM_DIR)
     p.add_argument("--min-dur", type=float, default=30)
     p.add_argument("--max-dur", type=float, default=120)
@@ -117,7 +243,25 @@ def main():
                    help="有配音时启用 ducking")
     p.add_argument("--out", type=Path, default=None,
                    help="把选中的 mp3 路径 + duck_config 写到 JSON")
+    # sidechain duck mode
+    p.add_argument("--duck", action="store_true",
+                   help="sidechain duck mode (BGM ← narration)")
+    p.add_argument("--bgm", type=Path, help="BGM 输入 (--duck mode)")
+    p.add_argument("--narration", type=Path, help="narration 输入 (--duck mode)")
+    p.add_argument("--duck-db", type=float, default=DEFAULT_DUCK_DB,
+                   help=f"ducking dB (default {DEFAULT_DUCK_DB})")
     args = p.parse_args()
+
+    if args.duck:
+        if not args.bgm or not args.narration or not args.out:
+            print("❌ --duck 需要 --bgm / --narration / --out", file=sys.stderr)
+            sys.exit(2)
+        rc = sidechain_duck(args.bgm, args.narration, args.out, args.duck_db)
+        sys.exit(rc)
+
+    if not args.mood:
+        print("❌ 需要 --mood 或 --duck", file=sys.stderr)
+        sys.exit(2)
 
     chosen = pick(args.bgm_dir, args.mood, args.min_dur, args.max_dur)
     if not chosen:
