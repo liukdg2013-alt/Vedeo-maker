@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Python 3.10+, **stdlib only** (no anthropic / requests / pytest — 用 unittest)
+- Python 3.10+, **stdlib 主用** + 复用现有 PyYAML (P3 项目级依赖, 已在 `tools/ffmpeg_compose.py` / `run_pipeline.py` 等使用); 沙箱 0 外网, 所以不引 anthropic / requests / pytest (用 unittest)
 - 沙箱 0 外网, 测试全 mock (用户机真跑 Pexels + ChatTTS)
 - 复用 `run_pipeline.py` 现有 `main_with_args(args)` 单集逻辑, **不重写**
 - `series.json` schema 跟 spec §3.1 一致 (8 字段)
@@ -918,7 +918,7 @@ Expected: `AttributeError: module 'tools.run_pipeline' has no attribute 'main_wi
 
 - [ ] **Step 1: 加新参数到 main() (替换 main() 函数)**
 
-在 `tools/run_pipeline.py` 第 21-37 行 (parser 部分), 替换为:
+在 `tools/run_pipeline.py` 的 `main()` 函数 (7/6 master 分支第 24-38 行, 实际行号请以当前文件为准), 替换为:
 
 ```python
 def main():
