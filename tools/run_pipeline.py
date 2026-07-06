@@ -13,6 +13,9 @@ import json
 import subprocess
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from tools import _series_utils  # noqa: E402
+
 
 def run_tool(name: str, *args, cwd: Path = None) -> int:
     """调 tools/<name>.py, 失败返回 rc."""
@@ -23,8 +26,10 @@ def run_tool(name: str, *args, cwd: Path = None) -> int:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--example", required=True, type=Path,
-                   help="examples/<name>/ 目录")
+    p.add_argument("--example", type=Path,
+                   help="examples/<name>/ 单集 dir")
+    p.add_argument("--series", type=Path,
+                   help="剧集根 dir (含 series.json + ep01..epN 子目录, 多集模式)")
     p.add_argument("--step", choices=[
         "narration", "subtitle", "lottie-overlay", "stock",
         "compose", "review", "script-writer", "voice_distill", "all"
@@ -34,8 +39,91 @@ def main():
     p.add_argument("--voice-key", help="cache key for select step")
     p.add_argument("--voice-idx", type=int, help="preview idx for select step")
     p.add_argument("--voice-n", type=int, default=4, help="preview 候选数")
+    p.add_argument("--continue-on-error", action=argparse.BooleanOptionalAction,
+                   default=True,
+                   help="1 集失败跳过继续其他集 (默认开, --no-continue-on-error 立刻 abort)")
+    p.add_argument("--no-resume", action="store_true",
+                   help="关闭断点续跑 (默认重跑时跳过已成功的集)")
+    p.add_argument("--dry-run", action="store_true",
+                   help="只打印计划不真跑 (沙箱测试用)")
     args = p.parse_args()
+    if args.series:
+        return main_with_series(args)
     return main_with_args(args)
+
+
+def main_with_series(args) -> int:
+    """跑 series 模式: 循环 ep01..epN, 复用 main_with_args 单集逻辑.
+
+    Args:
+        args: 含 args.series (剧集根 dir), args.no_resume, args.dry_run
+
+    Returns:
+        0 全成功, 1 有失败
+    """
+    series_root = args.series.resolve()
+    series_path = series_root / "series.json"
+    if not series_path.exists():
+        print(f"❌ {series_path} 不在", file=sys.stderr)
+        # 写最小 series_report.json (保持与正常路径一致的 io contract)
+        (series_root / "series_report.json").write_text(
+            json.dumps({"success": [], "failed": ["series.json missing"],
+                        "skipped": []}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return 1
+
+    series = json.loads(series_path.read_text(encoding="utf-8"))
+    total = series["total_episodes"]
+    print(f"🎬 series={series['title']} ({total} 集, genre={series['genre']})")
+
+    if args.dry_run:
+        for n in range(1, total + 1):
+            print(f"  [DRY-RUN] 会跑 {_series_utils.episode_label(n)}")
+        return 0
+
+    results = {"success": [], "failed": [], "skipped": []}
+    for n in range(1, total + 1):
+        ep_dir = _series_utils.episode_dir_path(series_root, n)
+        ep_label = _series_utils.episode_label(n)
+        if not ep_dir.exists():
+            print(f"⏭️ {ep_label}/ 找不到 dir, 跳过")
+            results["failed"].append(f"{ep_label} (dir 不存在)")
+            continue
+
+        final_mp4 = ep_dir / "renders" / "final.mp4"
+        if final_mp4.exists() and not args.no_resume:
+            print(f"⏭️  {ep_label}/renders/final.mp4 已存在, 跳过")
+            results["skipped"].append(ep_label)
+            continue
+
+        ep_args = argparse.Namespace(
+            example=ep_dir, step="all",  # type: Namespace with .example .step .voice_action .voice_key .voice_idx .voice_n
+            voice_action="all", voice_key=None, voice_idx=None, voice_n=4,
+        )
+        try:
+            rc = main_with_args(ep_args)
+            if rc == 0:
+                results["success"].append(ep_label)
+            else:
+                results["failed"].append(f"{ep_label} (rc={rc})")
+                if not args.continue_on_error:
+                    break
+        except Exception as e:
+            results["failed"].append(f"{ep_label} ({type(e).__name__}: {e})")
+            if not args.continue_on_error:
+                raise
+
+    # 汇总
+    print(f"\n{'=' * 60}\n📊 series={series['title']} 汇总\n{'=' * 60}")
+    print(f"  ✅ 成功: {len(results['success'])} ({', '.join(results['success']) or '无'})")
+    print(f"  ❌ 失败: {len(results['failed'])} ({', '.join(results['failed']) or '无'})")
+    print(f"  ⏭️  跳过: {len(results['skipped'])} ({', '.join(results['skipped']) or '无'})")
+    (series_root / "series_report.json").write_text(
+        json.dumps(results, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return 0 if not results["failed"] else 1
 
 
 def main_with_args(args) -> int:
